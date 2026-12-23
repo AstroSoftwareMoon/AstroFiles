@@ -207,6 +207,8 @@ impl Search {
     /// Looks below each of `roots`, one after the other. One that contains an
     /// earlier one leaves it out, so that nothing is found twice.
     pub fn start(roots: Vec<PathBuf>, query: Query, hidden: bool) -> Search {
+        // Written in the same way as the paths that are found.
+        let roots: Vec<PathBuf> = roots.iter().map(|r| r.components().collect()).collect();
         let (tx, results) = unbounded();
         let shared = Arc::new(Shared {
             query,
