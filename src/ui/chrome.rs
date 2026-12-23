@@ -324,7 +324,7 @@ impl App {
             })
             .collect();
         parts.reverse();
-        let page = if tab.page == Page::Home { Page::Folder } else { tab.page };
+        let page = if matches!(tab.page, Page::Usage | Page::Duplicates) { tab.page } else { Page::Folder };
         let measure = |s: &str| ui.painter().layout_no_wrap(s.to_string(), font(13.0), p.text).size().x + 14.0;
         let widths: Vec<f32> = parts.iter().map(|(name, _)| measure(name).min(240.0)).collect();
         let mut first = 0;
@@ -369,12 +369,12 @@ impl App {
             }
             drop_target(ui, &r, part, path, &p, &mut self.actions);
         }
-        if tab.page == Page::Home {
+        if matches!(tab.page, Page::Home | Page::RecycleBin) {
             paint_text(
                 ui,
                 pos2(x + 8.0, rect.center().y),
                 Align2::LEFT_CENTER,
-                t("ui.home"),
+                &tab.title(),
                 font(13.0),
                 p.text,
                 width,
@@ -524,18 +524,17 @@ impl App {
 
     /// The colors that are in use, to see all that is marked with one.
     fn tag_places(&mut self, ui: &mut Ui) {
-        let mut counts = [0usize; TAG_COLORS.len()];
+        let mut used = [false; TAG_COLORS.len()];
         for tag in self.settings.tags.values() {
-            counts[*tag as usize % TAG_COLORS.len()] += 1;
+            used[*tag as usize % TAG_COLORS.len()] = true;
         }
-        if counts.iter().all(|&n| n == 0) {
+        if !used.contains(&true) {
             return;
         }
         line(ui, &self.p);
-        for (n, count) in counts.into_iter().enumerate().filter(|c| c.1 > 0) {
+        for n in (0..used.len()).filter(|&n| used[n]) {
             let on = self.tab().query == format!("tag:{}", TAGS[n]);
-            let name = format!("{}  ({count})", t(TAG_KEYS[n]));
-            if place(ui, &self.p, Mark::Glyph(i::TAG, TAG_COLORS[n]), &name, on, None).clicked() {
+            if place(ui, &self.p, Mark::Glyph(i::TAG, TAG_COLORS[n]), t(TAG_KEYS[n]), on, None).clicked() {
                 self.actions.push(Action::ShowTag(n as u8));
             }
         }

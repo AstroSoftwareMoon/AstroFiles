@@ -30,6 +30,6 @@ jobs:
           if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$version") {
             throw "The tag is $env:GITHUB_REF_NAME, but Cargo.toml says $version"
           }
-          gh release create "v$version" release/AstroFiles.exe release/AstroFiles-windows-x64.zip release/SHA256SUMS.txt `
-            --target $env:GITHUB_SHA --title "AstroFiles $version" --notes-file release/notes.md
+          gh release create "v$version" release/AstroFiles-Setup.exe release/AstroFiles.exe `
+            release/AstroFiles-windows-x64.zip release/SHA256SUMS.txt --target $env:GITHUB_SHA --title "AstroFiles $version" --notes-file release/notes.md
           if ($LASTEXITCODE) { throw "The release could not be created" }

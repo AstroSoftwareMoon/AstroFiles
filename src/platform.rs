@@ -26,7 +26,7 @@ pub use imp::*;
 mod imp {
     use super::*;
     use crate::ops::Progress;
-    pub use crate::shell::{drag_out, native_menu, thumbnail};
+    pub use crate::shell::{drag_out, native_menu, pointer_is_elsewhere, thumbnail};
     use std::ffi::{OsStr, c_void};
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::fs::MetadataExt;
@@ -318,6 +318,10 @@ mod imp {
     }
 
     pub fn native_menu(_: isize, _: Vec<PathBuf>, _: impl FnOnce() + Send + 'static) {}
+
+    pub fn pointer_is_elsewhere(_: isize) -> bool {
+        false
+    }
 
     pub fn drag_out(_: isize, _: &[PathBuf]) -> bool {
         false

@@ -71,9 +71,15 @@ pub enum Action {
 }
 
 enum Msg {
-    Loaded { tab: u64, generation: u64, result: Result<Vec<Entry>, String> },
+    Loaded {
+        tab: u64,
+        generation: u64,
+        result: Result<Vec<Entry>, String>,
+    },
     Changed(PathBuf),
     Drives(Vec<Drive>, Vec<PathBuf>),
+    /// Marked items that don't exist any more.
+    Gone(Vec<PathBuf>),
     Preview(PathBuf, Preview),
 }
 
@@ -205,6 +211,14 @@ impl App {
             app.open_tab(None);
         }
         app.panes = vec![app.tabs[0].id];
+        if !app.settings.tags.is_empty() {
+            let (tx, marked) = (app.tx.clone(), app.settings.tags.keys().cloned().collect::<Vec<_>>());
+            std::thread::spawn(move || {
+                // Those on a drive that isn't plugged in may come back.
+                let gone = |p: &PathBuf| p.symlink_metadata().is_err() && p.parent().is_some_and(Path::is_dir);
+                let _ = tx.send(Msg::Gone(marked.into_iter().filter(gone).collect()));
+            });
+        }
         app
     }
 
@@ -438,6 +452,7 @@ impl App {
                 Msg::Changed(path) => {
                     changed.insert(path);
                 }
+                Msg::Gone(paths) => self.settings.tags.retain(|path, _| !paths.contains(path)),
                 Msg::Drives(drives, frequent) => {
                     self.drives = drives;
                     self.frequent = frequent;
@@ -696,7 +711,7 @@ impl App {
             Cmd::Undo => !self.undo.is_empty(),
             Cmd::Back => !tab.back.is_empty(),
             Cmd::Forward => !tab.forward.is_empty(),
-            Cmd::Up => tab.page != Page::Home,
+            Cmd::Up => !matches!(tab.page, Page::Home | Page::RecycleBin),
             Cmd::ReopenTab => !self.closed.is_empty(),
             Cmd::SwitchPane => self.panes.len() > 1,
             Cmd::CopyToOther | Cmd::MoveToOther => {
@@ -722,6 +737,14 @@ impl App {
         match shown.as_slice() {
             [a, b] if a.page == Page::Folder && b.page == Page::Folder && a.path != b.path => {
                 Some((a.path.clone(), b.path.clone()))
+            }
+            // With one panel, the only other tab with a folder.
+            [_] => {
+                let mut others = self.tabs.iter().filter(|o| o.page == Page::Folder && o.path != tab.path);
+                match (others.next(), others.next()) {
+                    (Some(other), None) => Some((tab.path.clone(), other.path.clone())),
+                    _ => None,
+                }
             }
             _ => None,
         }
@@ -779,6 +802,11 @@ impl App {
                         Some(tag) => self.settings.tags.insert(path, tag),
                         None => self.settings.tags.remove(&path),
                     };
+                }
+                self.save_settings();
+                // Lists of marked items have changed.
+                for tab in self.tabs.iter_mut().filter(|t| t.query.contains("tag:")) {
+                    tab.query_changed_at = Some(0.0);
                 }
             }
             Action::ShowTag(tag) => {
@@ -980,7 +1008,7 @@ impl App {
             Cmd::Details => self.settings.show_details ^= true,
             Cmd::Usage | Cmd::Duplicates => {
                 let page = if cmd == Cmd::Usage { Page::Usage } else { Page::Duplicates };
-                let path = if self.tab().page == Page::Home {
+                let path = if matches!(self.tab().page, Page::Home | Page::RecycleBin) {
                     self.drives.first().map(|d| d.path.clone())
                 } else {
                     Some(target)
@@ -1295,14 +1323,13 @@ impl eframe::App for App {
 }
 
 impl App {
-    /// Hands dragged files to Windows once the pointer leaves the window, so
+    /// Hands dragged files to Windows once the pointer is over something else, so
     /// that they can be dropped on other programs.
     fn drag_out(&mut self, ctx: &Context) {
         if !cfg!(windows) || !DragAndDrop::has_payload_of_type::<Dragged>(ctx) {
             return;
         }
-        let outside = ctx.pointer_latest_pos().is_some_and(|pos| !ctx.content_rect().contains(pos));
-        if !outside || !ctx.input(|i| i.pointer.primary_down()) {
+        if !platform::pointer_is_elsewhere(self.window) || !ctx.input(|i| i.pointer.primary_down()) {
             return;
         }
         if let Some(dragged) = DragAndDrop::take_payload::<Dragged>(ctx) {

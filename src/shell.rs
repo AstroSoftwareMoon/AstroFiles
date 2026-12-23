@@ -22,9 +22,10 @@ use windows::Win32::UI::Shell::{
     SIIGBF_THUMBNAILONLY, SetWindowSubclass, ShellLink,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreatePopupMenu, CreateWindowExW, DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetForegroundWindow,
-    MSG, PM_REMOVE, PeekMessageW, SW_SHOWNORMAL, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx,
-    TranslateMessage, WINDOW_EX_STYLE, WM_DRAWITEM, WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR, WS_POPUP,
+    CreatePopupMenu, CreateWindowExW, DestroyMenu, DestroyWindow, DispatchMessageW, GA_ROOT, GetAncestor, GetCursorPos,
+    GetForegroundWindow, MSG, PM_REMOVE, PeekMessageW, SW_SHOWNORMAL, SetForegroundWindow, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, TrackPopupMenuEx, TranslateMessage, WINDOW_EX_STYLE, WM_DRAWITEM, WM_INITMENUPOPUP,
+    WM_MEASUREITEM, WM_MENUCHAR, WS_POPUP, WindowFromPoint,
 };
 use windows::core::{Interface, PCSTR, PCWSTR, Result, w};
 
@@ -49,6 +50,14 @@ impl Drop for Ole {
             unsafe { OleUninitialize() }
         }
     }
+}
+
+/// Whether the pointer is over another program, even one that covers a part of
+/// this window.
+pub fn pointer_is_elsewhere(window: isize) -> bool {
+    let mut at = POINT::default();
+    // SAFETY: only reads. The window may be gone by the time, which gives null.
+    unsafe { GetCursorPos(&mut at).is_ok() && GetAncestor(WindowFromPoint(at), GA_ROOT).0 as isize != window }
 }
 
 /// A picture of the file as Windows shows it, or the program's icon. The colors
@@ -265,5 +274,41 @@ pub fn create_shortcut(link: &Path, target: &Path) -> Result<()> {
         shell.SetWorkingDirectory(PCWSTR(dir.as_ptr()))?;
         shell.SetIconLocation(PCWSTR(target_w.as_ptr()), 0)?;
         shell.cast::<IPersistFile>()?.Save(PCWSTR(link.as_ptr()), true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pictures_come_from_windows() {
+        let windows = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+        let (size, pixels) = thumbnail(&windows.join(r"System32\notepad.exe"), 96, true).expect("an icon");
+        assert_eq!(pixels.len(), size[0] * size[1] * 4);
+        assert!(size[0] >= 32 && size[0] <= 96, "{size:?}");
+        assert!(pixels.chunks(4).any(|p| p[3] == 255), "all transparent");
+        // Premultiplied colors can't be brighter than their opacity.
+        assert!(pixels.chunks(4).all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]));
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("wide.png");
+        image::RgbImage::from_pixel(400, 200, image::Rgb([200, 30, 10])).save(&file).unwrap();
+        let (size, pixels) = thumbnail(&file, 200, false).expect("a thumbnail");
+        assert_eq!(size, [200, 100]);
+        assert!(pixels[0] > 150 && pixels[1] < 80 && pixels[2] < 80, "{:?}", &pixels[..4]);
+
+        let file = dir.path().join("plain.unknown");
+        std::fs::write(&file, "x").unwrap();
+        assert!(thumbnail(&file, 96, false).is_none());
+        assert!(thumbnail(&dir.path().join("missing.exe"), 96, true).is_none());
+    }
+
+    #[test]
+    fn shortcuts() {
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("ñ link.lnk");
+        create_shortcut(&link, &std::env::current_exe().unwrap()).unwrap();
+        assert!(link.metadata().unwrap().len() > 100);
     }
 }

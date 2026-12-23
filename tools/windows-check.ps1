@@ -7,6 +7,11 @@ Add-Type -Namespace Win -Name Keyboard -MemberDefinition @'
 [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
 [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint type);
 [DllImport("user32.dll")] public static extern short VkKeyScan(char c);
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
+[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string type, string title);
+[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
 '@
 New-Item -ItemType Directory -Force $Out | Out-Null
 $config = Join-Path ([IO.Path]::GetTempPath()) "astrofiles-check"
@@ -40,7 +45,7 @@ function Start-App($settings, $folder) {
 function Press {
     $codes = foreach ($key in $args) {
         switch ($key) {
-            "Ctrl" { 0x11 } "Shift" { 0x10 } "Enter" { 0x0D } "Delete" { 0x2E } "Home" { 0x24 }
+            "Ctrl" { 0x11 } "Shift" { 0x10 } "Enter" { 0x0D } "Delete" { 0x2E } "Home" { 0x24 } "Esc" { 0x1B } "F10" { 0x79 }
             default { [Win.Keyboard]::VkKeyScan([char]"$key".ToLower()) -band 0xFF }
         }
     }
@@ -100,6 +105,52 @@ $bin = (New-Object -ComObject Shell.Application).NameSpace(10).Items() | ForEach
 Check "recycle bin: is in the bin" ($bin -match "^second")
 Check "still running" (-not $app.HasExited)
 Write-Host ("memory: {0:n0} MB" -f ((Get-Process -Id $app.Id).PrivateMemorySize64 / 1MB))
+Press Ctrl Z; Start-Sleep 1
+Check "undo takes it out of the bin" (Test-Path (Join-Path $work "second.txt"))
+
+# The complete menu of Windows.
+Start-Sleep 1; Write-Keys "second"; Press Shift F10; Start-Sleep 3
+$menu = [Win.Keyboard]::FindWindow("#32768", [NullString]::Value)
+Check "Windows' own menu" ($menu -ne [IntPtr]::Zero -and [Win.Keyboard]::IsWindowVisible($menu))
+Shot "native-menu"; Press Esc; Press Esc; Start-Sleep 1
+
+# Drops a file on another program, whose window covers a part of this one.
+$dropped = Join-Path $config "dropped.txt"
+Remove-Item $dropped -ErrorAction SilentlyContinue
+$target = Join-Path $config "target.ps1"
+@'
+param($Out)
+Add-Type -AssemblyName System.Windows.Forms
+$form = New-Object System.Windows.Forms.Form
+$form.Text = "Drop here"; $form.TopMost = $true; $form.StartPosition = "Manual"; $form.AllowDrop = $true
+$form.Location = New-Object System.Drawing.Point 900, 450
+$form.Size = New-Object System.Drawing.Size 300, 250
+$form.Add_DragEnter({ $_.Effect = "Copy" })
+$form.Add_DragDrop({ $_.Data.GetData("FileDrop") | Set-Content $Out; $form.Close() })
+[System.Windows.Forms.Application]::Run($form)
+'@ | Set-Content $target
+$other = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList "-STA -ExecutionPolicy Bypass -File `"$target`" `"$dropped`""
+Start-Sleep 5
+[Win.Keyboard]::SetWindowPos($app.MainWindowHandle, [IntPtr]::Zero, 0, 0, 0, 0, 0x15) | Out-Null
+Start-Sleep 1
+# The second row of the list: "first.txt", below the folder "made".
+[Win.Keyboard]::SetCursorPos(290, 216) | Out-Null; Start-Sleep -Milliseconds 300
+[Win.Keyboard]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 200
+foreach ($step in 1..25) {
+    [Win.Keyboard]::SetCursorPos(290 + $step * 30, 216 + $step * 15) | Out-Null
+    [Win.Keyboard]::mouse_event(1, 1, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40
+    if ($step -eq 12) { Shot "drag" }
+}
+Start-Sleep 1; Shot "drag-out"
+[Win.Keyboard]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 2
+$got = Get-Content $dropped -ErrorAction SilentlyContinue
+Write-Host "dropped: $got"
+Check "drags a file to another program" ($got -eq (Join-Path $work "first.txt"))
+Check "the file is still there" (Test-Path (Join-Path $work "first.txt"))
+if (-not $other.HasExited) { Stop-Process -Id $other.Id }
+(New-Object -ComObject WScript.Shell).AppActivate($app.Id) | Out-Null; Start-Sleep 1
+Press Ctrl Shift N; Write-Keys "after"; Press Enter
+Check "works after dragging" (Test-Path (Join-Path $work "after"))
 Press Ctrl W; Start-Sleep 1
 Check "closes" ((Get-Process -Id $app.Id -ErrorAction SilentlyContinue) -eq $null)
 
@@ -115,4 +166,41 @@ foreach ($shot in @(
     Stop-Process -Id $app.Id
     Start-Sleep 1
 }
+# Installs itself, runs from there, and leaves nothing behind.
+$setup = Join-Path $config "AstroFiles-Setup.exe"
+Copy-Item $Exe $setup
+$window = Start-Process $setup -PassThru
+Start-Sleep 6; Shot "setup"
+$window.Refresh(); Check "the installer has a window" ($window.MainWindowHandle -ne 0)
+Stop-Process -Id $window.Id
+$run = Start-Process $setup -ArgumentList "--silent", "--desktop" -PassThru -Wait
+Check "installs" ($run.ExitCode -eq 0)
+$program = "$env:LOCALAPPDATA\Programs\AstroFiles\AstroFiles.exe"
+$entry = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AstroFiles"
+$paths = "HKCU:\Software\Microsoft\Windows\CurrentVersion\App Paths\AstroFiles.exe"
+$menu = "HKCU:\Software\Classes\Directory\shell\AstroFiles"
+$start = Join-Path ([Environment]::GetFolderPath("Programs")) "AstroFiles.lnk"
+$desktop = Join-Path ([Environment]::GetFolderPath("Desktop")) "AstroFiles.lnk"
+Check "program" ((Get-FileHash $program).Hash -eq (Get-FileHash $Exe).Hash)
+Check "entry in Windows' settings" ((Get-ItemProperty $entry).DisplayName -eq "AstroFiles")
+Check "found by its name" ((Get-ItemProperty $paths).'(default)' -eq $program)
+Check "entry in the menu of folders" ((Get-ItemProperty "$menu\command").'(default)' -match "AstroFiles.exe")
+foreach ($link in $start, $desktop) {
+    $to = (New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath
+    Check "shortcut $(Split-Path $link -Leaf) in $(Split-Path (Split-Path $link) -Leaf)" ((Test-Path $link) -and $to -eq $program)
+}
+$run = Start-Process $setup -ArgumentList "--silent" -PassThru -Wait
+Check "installs over itself" ($run.ExitCode -eq 0)
+$running = Start-Process $program -ArgumentList ($ExeArgs + "`"$work`"") -PassThru
+Start-Sleep 4; $running.Refresh()
+Check "the installed program runs" (-not $running.HasExited)
+Stop-Process -Name AstroFiles -ErrorAction SilentlyContinue; Start-Sleep 1
+$quiet = (Get-ItemProperty $entry).QuietUninstallString
+Write-Host "uninstall with: $quiet"
+$run = Start-Process $program -ArgumentList "--uninstall", "--silent" -PassThru -Wait
+Check "uninstalls" ($run.ExitCode -eq 0)
+foreach ($left in $program, (Split-Path $program), $entry, $paths, $menu, $start, $desktop) {
+    Check "nothing left at $left" (-not (Test-Path $left))
+}
+Check "keeps the files" (Test-Path (Join-Path $work "first.txt"))
 if ($script:failed) { throw "$($script:failed) checks failed" }

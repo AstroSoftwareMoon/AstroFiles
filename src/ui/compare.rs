@@ -1,5 +1,7 @@
 //! What differs between two folders, and copying it from one to the other.
 
+use std::path::Path;
+
 use super::glyphs as i;
 use eframe::egui::*;
 
@@ -59,6 +61,14 @@ impl App {
                     }
                 });
             });
+            if found.diffs.is_empty() {
+                ui.add_space(ui.available_height() * 0.3);
+                ui.vertical_centered(|ui| {
+                    ui.label(RichText::new(i::CHECK).font(font(40.0)).color(p.good));
+                    ui.label(RichText::new(t("cmp.equal")).color(p.weak));
+                });
+                return;
+            }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.label(RichText::new(t("cmp.direction")).color(p.weak));
@@ -81,7 +91,18 @@ impl App {
             let name_width = full - 2.0 * side - 60.0;
             let (head, _) = ui.allocate_exact_size(vec2(full, 24.0), Sense::hover());
             let y = head.center().y;
-            let name = |path: &std::path::Path| path.display().to_string();
+            // The last parts tell them apart best.
+            let name = |path: &Path| {
+                let parts: Vec<_> = path.iter().map(|p| p.to_string_lossy()).collect();
+                if parts.len() <= 3 {
+                    return path.display().to_string();
+                }
+                format!(
+                    "…{}{}",
+                    std::path::MAIN_SEPARATOR,
+                    parts[parts.len() - 2..].join(std::path::MAIN_SEPARATOR_STR)
+                )
+            };
             for (x, text, width) in [
                 (head.left() + 6.0, t("col.name").to_string(), name_width),
                 (head.left() + name_width, name(&found.left), side),
@@ -90,14 +111,6 @@ impl App {
                 paint_text(ui, pos2(x, y), Align2::LEFT_CENTER, &text, font(12.0), p.weak, width - 12.0);
             }
             ui.painter().hline(head.x_range(), head.bottom(), Stroke::new(1.0, p.border));
-            if found.diffs.is_empty() {
-                ui.add_space(ui.available_height() * 0.3);
-                ui.vertical_centered(|ui| {
-                    ui.label(RichText::new(i::CHECK).font(font(40.0)).color(p.good));
-                    ui.label(RichText::new(t("cmp.equal")).color(p.weak));
-                });
-                return;
-            }
             ui.spacing_mut().item_spacing.y = 0.0;
             ScrollArea::vertical().auto_shrink(false).show_rows(ui, ROW, found.diffs.len(), |ui, rows| {
                 for n in rows {

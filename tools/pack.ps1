@@ -12,10 +12,12 @@ if (-not $notes) { throw "CHANGELOG.md says nothing about $version" }
 Remove-Item -Recurse -Force release -ErrorAction SilentlyContinue
 New-Item -ItemType Directory release/AstroFiles | Out-Null
 Copy-Item $Exe release/AstroFiles.exe
+# The same program, which installs itself when it has this name.
+Copy-Item $Exe release/AstroFiles-Setup.exe
 Copy-Item $Exe, LICENSE, THIRD-PARTY.md, README.md, assets/fonts/Inter-LICENSE.txt, assets/fonts/Icons-LICENSE.txt release/AstroFiles
 Compress-Archive release/AstroFiles release/AstroFiles-windows-x64.zip
 Remove-Item -Recurse release/AstroFiles
-Get-FileHash release/AstroFiles.exe, release/AstroFiles-windows-x64.zip -Algorithm SHA256 |
+Get-FileHash release/AstroFiles-Setup.exe, release/AstroFiles.exe, release/AstroFiles-windows-x64.zip -Algorithm SHA256 |
     ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Set-Content release/SHA256SUMS.txt
 $notes -replace "^\S+\s+", "" | Set-Content release/notes.md
 $version | Set-Content -NoNewline release/version.txt
