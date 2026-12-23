@@ -6,6 +6,6 @@ body:
     attributes: { label: "What happened?", description: "What you did, what you saw and what you expected. Pictures help." }
     validations: { required: true }
   - type: input
-    attributes: { label: AstroFiles version, placeholder: "0.2.0" }
+    attributes: { label: AstroFiles version, placeholder: "0.2.1" }
   - type: input
     attributes: { label: Windows version, placeholder: "Windows 11 25H2" }

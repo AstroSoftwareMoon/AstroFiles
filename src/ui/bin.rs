@@ -12,7 +12,7 @@ use super::tab::Work;
 use super::theme::{bold, font, paint_text, primary_button};
 use super::{Action, App};
 use crate::i18n::{t, tf};
-use crate::model::{Kind, ext_of, format_time};
+use crate::model::{Kind, ext_of, fold, format_time};
 use crate::ops::Op;
 use eframe::egui::*;
 
@@ -32,13 +32,16 @@ impl App {
             }
             None => return,
         };
+        let wanted = fold(tab.query.trim());
+        let shown: Vec<&TrashItem> =
+            items.iter().filter(|i| fold(&i.name.to_string_lossy()).contains(&wanted)).collect();
         let marked = &mut tab.marked;
         let id = |item: &TrashItem| PathBuf::from(&item.id);
         let mut action = None;
         Frame::new().inner_margin(Margin::same(14)).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(t("ui.recycle_bin")).font(bold(18.0)));
-                ui.label(RichText::new(crate::i18n::items(items.len())).color(p.weak));
+                ui.label(RichText::new(crate::i18n::items(shown.len())).color(p.weak));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let chosen = || items.iter().filter(|i| marked.contains(&id(i))).cloned().collect::<Vec<_>>();
                     let text = format!("{}  {}", i::ARROW_U_UP_LEFT, t("bin.restore"));
@@ -61,7 +64,7 @@ impl App {
             let (date, place) = (150.0, (full * 0.36).min(420.0));
             let name = full - date - place;
             let (head, response) = ui.allocate_exact_size(vec2(full, 26.0), Sense::click());
-            let all = !items.is_empty() && marked.len() == items.len();
+            let all = !shown.is_empty() && marked.len() == shown.len();
             let mark = |ui: &Ui, rect: Rect, on: bool| {
                 let icon = if on { i::CHECK_SQUARE } else { i::SQUARE };
                 let color = if on { p.accent } else { p.weak };
@@ -70,7 +73,7 @@ impl App {
             };
             mark(ui, head, all);
             if response.clicked() {
-                *marked = if all { Default::default() } else { items.iter().map(id).collect() };
+                *marked = if all { Default::default() } else { shown.iter().map(|i| id(i)).collect() };
             }
             for (x, key) in [(32.0, "col.name"), (name, "bin.from"), (name + place, "bin.deleted")] {
                 let at = pos2(head.left() + x, head.center().y);
@@ -85,9 +88,14 @@ impl App {
                 });
                 return;
             }
+            if shown.is_empty() {
+                ui.add_space(ui.available_height() * 0.3);
+                ui.vertical_centered(|ui| ui.label(RichText::new(t("ui.nothing_found")).color(p.weak)));
+                return;
+            }
             ui.spacing_mut().item_spacing.y = 0.0;
-            ScrollArea::vertical().auto_shrink(false).show_rows(ui, ROW, items.len(), |ui, rows| {
-                for item in &items[rows] {
+            ScrollArea::vertical().auto_shrink(false).show_rows(ui, ROW, shown.len(), |ui, rows| {
+                for &item in &shown[rows] {
                     let (rect, response) = ui.allocate_exact_size(vec2(full, ROW), Sense::click());
                     let on = marked.contains(&id(item));
                     if on {

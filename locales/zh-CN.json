@@ -234,5 +234,6 @@
   "zip.password": "密码",
   "zip.title": "压缩",
   "zip.wrong_password": "密码不正确",
-  "zip.zip_help": "可在任何电脑上打开"
+  "zip.zip_help": "可在任何电脑上打开",
+  "ui.search_pc": "搜索此电脑"
 }

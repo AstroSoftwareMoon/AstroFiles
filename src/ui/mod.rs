@@ -32,7 +32,7 @@ use crate::i18n::{self, t, tf};
 use crate::index::Index;
 use crate::model::{self, Entry, Sort, SortBy};
 use crate::ops::{self, Conflict, Job, Op, Undo};
-use crate::platform::{self, Drive};
+use crate::platform::{self, Drive, DriveKind};
 use crate::preview::{self, Preview, Thumbnails, load_preview};
 use crate::search::{Query, Search};
 use crate::settings::{Settings, TAGS, Theme, View};
@@ -132,6 +132,8 @@ pub struct App {
     typed: String,
     typed_at: f64,
     focus_search: bool,
+    /// The person's own folder.
+    home: PathBuf,
     details: Option<(PathBuf, Option<std::time::SystemTime>, Option<Preview>)>,
     preview_job: details::TextCache,
     watcher: Option<notify::RecommendedWatcher>,
@@ -195,6 +197,7 @@ impl App {
             typed: String::new(),
             typed_at: 0.0,
             focus_search: false,
+            home: dirs::home_dir().unwrap_or_default(),
             details: None,
             preview_job: None,
             watcher,
@@ -552,7 +555,14 @@ impl App {
                             let marked = self.settings.tags.iter().filter(|t| *t.1 == tag).map(|t| t.0.clone());
                             Search::among(marked.collect(), query)
                         }
-                        None => Search::start(tab.path.clone(), query, hidden),
+                        // From the home page, the person's own files and then all drives.
+                        None if tab.page == Page::Home => {
+                            let drives = self.drives.iter().filter(|d| !matches!(d.kind, DriveKind::Network));
+                            let roots: Vec<PathBuf> =
+                                dirs::home_dir().into_iter().chain(drives.map(|d| d.path.clone())).collect();
+                            Search::start(roots, query, hidden)
+                        }
+                        None => Search::start(vec![tab.path.clone()], query, hidden),
                     });
                 }
             } else if tab.query_changed_at.is_some() {
@@ -690,7 +700,7 @@ impl App {
     /// Whether a command makes sense now, to gray it out if not.
     fn enabled(&self, cmd: Cmd) -> bool {
         let tab = self.tab();
-        let folder = tab.page == Page::Folder;
+        let folder = tab.shows_files();
         let some = folder && !tab.selected.is_empty();
         match cmd {
             Cmd::Open | Cmd::Cut | Cmd::Copy | Cmd::Rename | Cmd::Trash | Cmd::Delete | Cmd::Zip => some,
@@ -704,15 +714,17 @@ impl App {
             Cmd::Checksums => some && matches!(tab.selection().as_slice(), [one] if !one.is_dir),
             Cmd::Convert => some && tab.selection().iter().all(|e| !e.is_dir && preview::is_image(&e.ext)),
             Cmd::QuickLook => some && tab.selection().len() == 1,
-            Cmd::MoreOptions => cfg!(windows) && folder,
+            Cmd::MoreOptions => cfg!(windows) && (some || tab.page == Page::Folder),
             Cmd::Compare => self.compared().is_some(),
             Cmd::Terminal | Cmd::Duplicates if tab.page == Page::RecycleBin => false,
             Cmd::Usage => tab.page != Page::RecycleBin,
             Cmd::CopyPath | Cmd::Properties | Cmd::Terminal | Cmd::Favorite | Cmd::Duplicates => {
-                !matches!(tab.page, Page::Home | Page::RecycleBin)
+                some || !matches!(tab.page, Page::Home | Page::RecycleBin)
             }
-            Cmd::Paste | Cmd::NewFolder | Cmd::NewFile => folder && !tab.in_results && tab.error.is_none(),
-            Cmd::SelectAll | Cmd::InvertSelection | Cmd::Search => folder,
+            Cmd::Paste | Cmd::NewFolder | Cmd::NewFile => {
+                tab.page == Page::Folder && !tab.in_results && tab.error.is_none()
+            }
+            Cmd::SelectAll | Cmd::InvertSelection => folder,
             Cmd::EditPath => true,
             Cmd::Undo => !self.undo.is_empty(),
             Cmd::Back => !tab.back.is_empty(),
@@ -1121,7 +1133,7 @@ impl App {
         let columns = self.grid_columns(ctx) as isize;
         let grid = self.settings.view == View::Grid;
         let tab = self.tab_mut();
-        if tab.page != Page::Folder {
+        if !tab.shows_files() {
             return;
         }
         let shift = ctx.input(|i| i.modifiers.shift);
@@ -1173,6 +1185,17 @@ impl App {
     }
 
     fn query_changed(&mut self) {
+        match self.tab().page {
+            Page::Folder | Page::Home => {}
+            // It only filters its list.
+            Page::RecycleBin => return self.tab_mut().marked.clear(),
+            // The others are about a folder, so show what's found in it.
+            _ => {
+                let (path, query) = (self.tab().path.clone(), std::mem::take(&mut self.tab_mut().query));
+                self.go(Page::Folder, path);
+                self.tab_mut().query = query;
+            }
+        }
         let hidden = self.settings.show_hidden;
         let now = self.ctx.input(|i| i.time);
         let tab = self.tab_mut();
@@ -1313,8 +1336,7 @@ impl eframe::App for App {
         self.toolbar(ui);
         self.status_bar(ui);
         self.sidebar(ui);
-        let page = self.tab().page;
-        if self.settings.show_details && page == Page::Folder && ui.available_width() > 620.0 {
+        if self.settings.show_details && self.tab().shows_files() && ui.available_width() > 620.0 {
             self.details_panel(ui);
         }
         CentralPanel::default()
@@ -1441,8 +1463,9 @@ impl App {
                 ui.set_clip_rect(rect.intersect(ui.clip_rect()));
                 let i = self.index(id);
                 match self.tabs[i].page {
+                    _ if self.tabs[i].shows_files() => self.file_page(ui, i, n > 1),
                     Page::Home => self.home_page(ui),
-                    Page::Folder => self.file_page(ui, i, n > 1),
+                    Page::Folder => {}
                     Page::Usage => self.usage_page(ui, i),
                     Page::Duplicates => self.duplicates_page(ui, i),
                     Page::Compare => self.compare_page(ui, i),

@@ -160,6 +160,21 @@ if (-not $other.HasExited) { Stop-Process -Id $other.Id }
 (New-Object -ComObject WScript.Shell).AppActivate($app.Id) | Out-Null; Start-Sleep 1
 Press Ctrl Shift N; Write-Keys "after"; Press Enter
 Check "works after dragging" (Test-Path (Join-Path $work "after"))
+
+# Searches the PC from the home page, with a click in the search box.
+$wanted = Join-Path $HOME "qzplan.txt"
+"plan" | Set-Content $wanted
+Press Ctrl T; Start-Sleep 1
+[Win.Keyboard]::SetCursorPos(1090, 67) | Out-Null; Start-Sleep -Milliseconds 300
+foreach ($flag in 2, 4) { [Win.Keyboard]::mouse_event($flag, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 100 }
+Write-Keys "qzplan"; Start-Sleep 5; Shot "search-home"
+Press Enter; Press Ctrl C
+$found = [System.Windows.Forms.Clipboard]::GetFileDropList()
+Write-Host "found: $found"
+Check "searches from the home page" ($found -contains $wanted)
+Remove-Item $wanted
+Press Ctrl W; Start-Sleep 1
+
 Press Ctrl W; Start-Sleep 1
 Check "closes" ((Get-Process -Id $app.Id -ErrorAction SilentlyContinue) -eq $null)
 

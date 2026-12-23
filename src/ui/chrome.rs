@@ -419,19 +419,29 @@ impl App {
 
     fn search_box(&mut self, ui: &mut Ui) {
         let p = self.p;
-        let enabled = self.tab().page == Page::Folder;
-        let hint = if enabled { tf("ui.search_in", self.tab().title()) } else { t("ui.search").to_string() };
+        let tab = self.tab();
+        let hint = match tab.page {
+            Page::Home => t("ui.search_pc").to_string(),
+            Page::Compare => tf("ui.search_in", tab.path.file_name().unwrap_or_default().to_string_lossy()),
+            _ => tf("ui.search_in", tab.title()),
+        };
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
         let fill = if p.dark { p.panel } else { Color32::WHITE };
         ui.painter().rect(rect, 4, fill, Stroke::new(1.0, p.border), StrokeKind::Inside);
-        ui.painter().text(
-            pos2(rect.right() - 17.0, rect.center().y),
-            Align2::CENTER_CENTER,
-            i::MAGNIFYING_GLASS,
-            font(15.0),
-            p.weak,
-        );
-        let focus = std::mem::take(&mut self.focus_search);
+        let end = Rect::from_min_max(pos2(rect.right() - 32.0, rect.top()), rect.max).shrink(3.0);
+        let filled = !tab.query.is_empty();
+        // The magnifying glass is a part of the field too, and then clears it.
+        let button = ui.interact(end, Id::unique("search button"), Sense::click());
+        if button.hovered() && filled {
+            ui.painter().rect_filled(end, 4, p.hover);
+        }
+        let icon = if filled { i::X } else { i::MAGNIFYING_GLASS };
+        ui.painter().text(end.center(), Align2::CENTER_CENTER, icon, font(if filled { 13.0 } else { 15.0 }), p.weak);
+        if button.clicked() && filled {
+            self.tab_mut().query.clear();
+            self.query_changed();
+        }
+        let focus = std::mem::take(&mut self.focus_search) || button.clicked();
         let tab = self.tab_mut();
         let id = Id::unique("search");
         let edit = TextEdit::singleline(&mut tab.query)
@@ -441,14 +451,14 @@ impl App {
             .hint_text(hint)
             .desired_width(f32::INFINITY);
         let inner = Rect::from_min_max(rect.min + vec2(1.0, 2.0), rect.max - vec2(32.0, 2.0));
-        let response = ui.add_enabled_ui(enabled, |ui| ui.put(inner, edit)).inner;
+        let response = ui.put(inner, edit);
         let has_text = !tab.query.is_empty();
         if focus {
             response.request_focus();
         }
         if response.has_focus() {
             ui.painter().hline(rect.x_range(), rect.bottom() - 1.0, Stroke::new(2.0, p.accent));
-        } else if enabled && !has_text {
+        } else if !has_text {
             response.clone().on_hover_text(t("ui.search_help"));
         }
         if response.changed() {
@@ -565,7 +575,7 @@ impl App {
             ui.horizontal_centered(|ui| {
                 ui.style_mut().override_font_id = Some(font(12.0));
                 let tab = self.tab();
-                if tab.page != Page::Folder {
+                if !tab.shows_files() {
                     return;
                 }
                 ui.label(crate::i18n::items(tab.len()));

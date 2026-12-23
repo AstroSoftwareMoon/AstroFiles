@@ -165,6 +165,12 @@ impl Tab {
         self.query_changed_at = None;
     }
 
+    /// Whether files are listed: those of a folder, or those found from the
+    /// home page.
+    pub fn shows_files(&self) -> bool {
+        self.page == Page::Folder || (self.page == Page::Home && !self.query.trim().is_empty())
+    }
+
     pub fn title(&self) -> String {
         let name = |path: &Path| path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
         if self.page == Page::Compare {

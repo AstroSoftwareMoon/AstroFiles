@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.1
+
+- **Search from the home page:** the search box now works there too, and looks through your files and all drives of the PC. Before, nothing could be typed in it
+- It also works in the recycle bin, the disk usage map, the duplicate finder and the folder comparison
+- The magnifying glass can be clicked, and a cross clears the search
+
+**How to update:** download `AstroFiles-Setup.exe` and open it. It replaces the version you have and keeps your settings. To run it without installing, use `AstroFiles.exe`. The program isn't signed, so Windows may show a SmartScreen warning the first time.
+
+**En español:** el buscador ya funciona en la página de Inicio y busca en todo el PC. Para actualizar, descarga `AstroFiles-Setup.exe` y ábrelo: sustituye la versión que tengas y conserva tus ajustes. El programa no está firmado, así que Windows puede mostrar un aviso de SmartScreen la primera vez.
+
 ## 0.2.0
 
 AstroFiles can now be installed, and does a lot more.

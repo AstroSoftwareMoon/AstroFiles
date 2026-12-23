@@ -234,5 +234,6 @@
   "zip.password": "비밀번호",
   "zip.title": "압축",
   "zip.wrong_password": "비밀번호가 맞지 않습니다",
-  "zip.zip_help": "어느 컴퓨터에서나 열립니다"
+  "zip.zip_help": "어느 컴퓨터에서나 열립니다",
+  "ui.search_pc": "이 PC 검색"
 }

@@ -234,5 +234,6 @@
   "zip.password": "Contraseña",
   "zip.title": "Comprimir",
   "zip.wrong_password": "Esa contraseña no es correcta",
-  "zip.zip_help": "Se abre en cualquier equipo"
+  "zip.zip_help": "Se abre en cualquier equipo",
+  "ui.search_pc": "Buscar en este PC"
 }

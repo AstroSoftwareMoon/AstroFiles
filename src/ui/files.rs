@@ -49,7 +49,8 @@ impl App {
         if split {
             // The address bar shows only the focused pane, so name both here.
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
-            let path = self.tabs[index].path.display().to_string();
+            let tab = &self.tabs[index];
+            let path = if tab.page == Page::Home { tab.title() } else { tab.path.display().to_string() };
             paint_text(
                 ui,
                 rect.left_center() + vec2(PAD, 0.0),
@@ -308,7 +309,9 @@ impl App {
                 }
                 let kind = if self.tabs[index].in_results {
                     let dir = entry.path.parent().unwrap_or(&entry.path);
-                    let shown = dir.strip_prefix(&self.tabs[index].path).unwrap_or(dir).display().to_string();
+                    let tab = &self.tabs[index];
+                    let from = if tab.page == Page::Home { &self.home } else { &tab.path };
+                    let shown = dir.strip_prefix(from).unwrap_or(dir).display().to_string();
                     if shown.is_empty() { ".".to_string() } else { shown }
                 } else {
                     kind_text(&entry)

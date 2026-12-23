@@ -234,5 +234,6 @@
   "zip.password": "パスワード",
   "zip.title": "圧縮",
   "zip.wrong_password": "パスワードが違います",
-  "zip.zip_help": "どのパソコンでも開けます"
+  "zip.zip_help": "どのパソコンでも開けます",
+  "ui.search_pc": "この PC を検索"
 }

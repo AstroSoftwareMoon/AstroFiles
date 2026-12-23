@@ -196,6 +196,7 @@ pub struct Search {
 struct Shared {
     query: Query,
     hidden: bool,
+    roots: Vec<PathBuf>,
     cancel: AtomicBool,
     done: AtomicBool,
     scanned: AtomicUsize,
@@ -203,11 +204,14 @@ struct Shared {
 }
 
 impl Search {
-    pub fn start(root: PathBuf, query: Query, hidden: bool) -> Search {
+    /// Looks below each of `roots`, one after the other. One that contains an
+    /// earlier one leaves it out, so that nothing is found twice.
+    pub fn start(roots: Vec<PathBuf>, query: Query, hidden: bool) -> Search {
         let (tx, results) = unbounded();
         let shared = Arc::new(Shared {
             query,
             hidden,
+            roots,
             cancel: AtomicBool::new(false),
             done: AtomicBool::new(false),
             scanned: AtomicUsize::new(0),
@@ -215,7 +219,9 @@ impl Search {
         });
         let s = shared.clone();
         std::thread::spawn(move || {
-            crate::model::scan_pool().scope(|scope| walk(scope, root, &s, &tx));
+            for root in &s.roots {
+                crate::model::scan_pool().scope(|scope| walk(scope, root.clone(), &s, &tx));
+            }
             s.done.store(true, Ordering::Release);
         });
         Search { results, shared }
@@ -227,6 +233,7 @@ impl Search {
         let shared = Arc::new(Shared {
             query,
             hidden: true,
+            roots: Vec::new(),
             cancel: AtomicBool::new(false),
             done: AtomicBool::new(false),
             scanned: AtomicUsize::new(0),
@@ -275,7 +282,8 @@ fn walk<'s>(scope: &rayon::Scope<'s>, dir: PathBuf, shared: &'s Shared, tx: &'s 
         }
         shared.scanned.fetch_add(1, Ordering::Relaxed);
         // Links aren't followed, so a cycle can't trap the search.
-        if entry.is_dir && !entry.is_link {
+        let is_root = || shared.roots.iter().any(|r| r.as_os_str().eq_ignore_ascii_case(&entry.path));
+        if entry.is_dir && !entry.is_link && !is_root() {
             let path = entry.path.clone();
             scope.spawn(move |scope| walk(scope, path, shared, tx));
         }
@@ -290,7 +298,7 @@ fn walk<'s>(scope: &rayon::Scope<'s>, dir: PathBuf, shared: &'s Shared, tx: &'s 
 
 /// Runs a search to its end.
 pub fn search_all(root: &Path, query: &str) -> Vec<Entry> {
-    let search = Search::start(root.to_path_buf(), Query::parse(query), true);
+    let search = Search::start(vec![root.to_path_buf()], Query::parse(query), true);
     let mut out: Vec<Entry> = Vec::new();
     while !search.is_done() || !search.results.is_empty() {
         out.extend(search.results.recv_timeout(Duration::from_millis(5)));
@@ -322,6 +330,20 @@ mod tests {
         assert!(wildcard("?at", "cat"));
         assert!(!wildcard("?at", "at"));
         assert!(!wildcard("*.txt", "notes.txt.bak"));
+    }
+
+    #[test]
+    fn several_roots_find_everything_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("users/me");
+        std::fs::create_dir_all(home.join("deep")).unwrap();
+        for file in ["users/me/deep/note.txt", "users/note.txt", "note.txt"] {
+            std::fs::write(dir.path().join(file), "").unwrap();
+        }
+        let search = Search::start(vec![home.clone(), dir.path().to_path_buf()], Query::parse("note"), true);
+        let found: Vec<PathBuf> = search.results.iter().map(|e| e.path).collect();
+        assert_eq!(found.len(), 3, "{found:?}");
+        assert_eq!(found[0], home.join("deep/note.txt"));
     }
 
     #[test]

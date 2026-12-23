@@ -234,5 +234,6 @@
   "zip.password": "Senha",
   "zip.title": "Compactar",
   "zip.wrong_password": "Essa senha não está correta",
-  "zip.zip_help": "Abre em qualquer computador"
+  "zip.zip_help": "Abre em qualquer computador",
+  "ui.search_pc": "Buscar neste PC"
 }

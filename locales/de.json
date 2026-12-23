@@ -234,5 +234,6 @@
   "zip.password": "Passwort",
   "zip.title": "Komprimieren",
   "zip.wrong_password": "Das Passwort stimmt nicht",
-  "zip.zip_help": "Lässt sich auf jedem Computer öffnen"
+  "zip.zip_help": "Lässt sich auf jedem Computer öffnen",
+  "ui.search_pc": "Diesen PC durchsuchen"
 }
