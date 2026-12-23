@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, *};
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy)]
 pub struct Palette {
     pub dark: bool,
     pub bg: Color32,
@@ -17,8 +17,6 @@ pub struct Palette {
     pub soft: Color32,
     pub danger: Color32,
     pub good: Color32,
-    /// Screen pixels per point.
-    pub scale: f32,
 }
 
 pub const ACCENTS: [(Color32, Color32); 7] = [
@@ -37,7 +35,7 @@ const fn rgb(hex: u32) -> Color32 {
 }
 
 impl Palette {
-    pub fn new(dark: bool, accent: usize, scale: f32) -> Palette {
+    pub fn new(dark: bool, accent: usize) -> Palette {
         let (on_dark, on_light) = ACCENTS[accent % ACCENTS.len()];
         let accent = if dark { on_dark } else { on_light };
         if dark {
@@ -55,7 +53,6 @@ impl Palette {
                 soft: panel.lerp_to_gamma(accent, 0.17),
                 danger: rgb(0xff6b7a),
                 good: rgb(0x4ade80),
-                scale,
             }
         } else {
             Palette {
@@ -71,15 +68,8 @@ impl Palette {
                 soft: Color32::WHITE.lerp_to_gamma(accent, 0.13),
                 danger: rgb(0xd92d43),
                 good: rgb(0x178a43),
-                scale,
             }
         }
-    }
-
-    /// A thin line, always a whole number of screen pixels wide: egui draws
-    /// one of 1.5 pixels, as with Windows at 150 %, too dark.
-    pub fn line(&self, color: Color32) -> Stroke {
-        Stroke::new((self.scale + 0.01).floor().max(1.0) / self.scale, color)
     }
 
     /// Text on top of the accent color.
@@ -93,7 +83,7 @@ impl Palette {
             let v = &mut style.visuals;
             v.panel_fill = self.bg;
             v.window_fill = self.panel;
-            v.window_stroke = self.line(self.border);
+            v.window_stroke = Stroke::new(1.0, self.border);
             v.window_corner_radius = 8.into();
             v.menu_corner_radius = 8.into();
             v.extreme_bg_color = self.raised;
@@ -101,7 +91,7 @@ impl Palette {
             v.override_text_color = None;
             v.hyperlink_color = self.accent;
             v.selection.bg_fill = self.accent.gamma_multiply(0.4);
-            v.selection.stroke = self.line(self.accent);
+            v.selection.stroke = Stroke::new(1.0, self.accent);
             v.warn_fg_color = self.danger;
             v.error_fg_color = self.danger;
             v.slider_trailing_fill = true;
@@ -118,8 +108,8 @@ impl Palette {
             ] {
                 state.bg_fill = fill;
                 state.weak_bg_fill = fill;
-                state.bg_stroke = self.line(stroke);
-                state.fg_stroke = self.line(self.text);
+                state.bg_stroke = Stroke::new(1.0, stroke);
+                state.fg_stroke = Stroke::new(1.0, self.text);
                 state.corner_radius = 4.into();
                 state.expansion = 0.0;
             }

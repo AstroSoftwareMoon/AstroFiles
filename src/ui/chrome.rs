@@ -298,7 +298,7 @@ impl App {
         let p = self.p;
         let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
         let fill = if p.dark { p.panel } else { Color32::WHITE };
-        ui.painter().rect(rect, 4, fill, p.line(p.border), StrokeKind::Inside);
+        ui.painter().rect(rect, 4, fill, Stroke::new(1.0, p.border), StrokeKind::Inside);
         let index = self.index(self.panes[self.focus]);
         if self.tabs[index].path_edit.is_some() {
             self.edit_address(ui, rect, index);
@@ -418,7 +418,7 @@ impl App {
         let hint = if enabled { tf("ui.search_in", self.tab().title()) } else { t("ui.search").to_string() };
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
         let fill = if p.dark { p.panel } else { Color32::WHITE };
-        ui.painter().rect(rect, 4, fill, p.line(p.border), StrokeKind::Inside);
+        ui.painter().rect(rect, 4, fill, Stroke::new(1.0, p.border), StrokeKind::Inside);
         ui.painter().text(
             pos2(rect.right() - 17.0, rect.center().y),
             Align2::CENTER_CENTER,
@@ -684,12 +684,12 @@ fn place(ui: &mut Ui, p: &Palette, mark: Mark, name: &str, on: bool, bar: Option
 
 fn line(ui: &mut Ui, p: &Palette) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 13.0), Sense::hover());
-    ui.painter().hline(rect.shrink2(vec2(8.0, 0.0)).x_range(), rect.center().y, p.line(p.border));
+    ui.painter().hline(rect.shrink2(vec2(8.0, 0.0)).x_range(), rect.center().y, Stroke::new(1.0, p.border));
 }
 
 fn separator(ui: &mut Ui, p: &Palette) {
     let (rect, _) = ui.allocate_exact_size(vec2(9.0, 32.0), Sense::hover());
-    ui.painter().vline(rect.center().x, rect.shrink(6.0).y_range(), p.line(p.border));
+    ui.painter().vline(rect.center().x, rect.shrink(6.0).y_range(), Stroke::new(1.0, p.border));
 }
 
 /// Accepts dragged files: moves them, or copies with Ctrl.

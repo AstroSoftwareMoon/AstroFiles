@@ -227,7 +227,7 @@ impl App {
                     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
                     let y = rect.center().y;
                     let Some(file) = file else {
-                        ui.painter().hline(rect.x_range(), rect.top() + 2.0, p.line(p.border));
+                        ui.painter().hline(rect.x_range(), rect.top() + 2.0, Stroke::new(1.0, p.border));
                         let title = format!("{} × {}", group.paths.len(), format_size(group.size));
                         paint_text(
                             ui,

@@ -123,7 +123,7 @@ impl App {
             .ok()
         };
         let mut app = App {
-            p: Palette::new(true, settings.accent, 1.0),
+            p: Palette::new(true, settings.accent),
             icons: Icons::new(ctx),
             thumbs: Thumbnails::new(ctx),
             tabs: Vec::new(),
@@ -959,6 +959,12 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// Shows between the panels, where egui leaves a little more room than the
+    /// line that separates them if the screen scale isn't a whole number.
+    fn clear_color(&self, _: &Visuals) -> [f32; 4] {
+        self.p.border.to_normalized_gamma_f32()
+    }
+
     /// The clipboard keys arrive as plain keys, since files on the clipboard
     /// would otherwise go unnoticed. Text fields still need their events.
     fn raw_input_hook(&mut self, ctx: &Context, input: &mut RawInput) {
@@ -1033,8 +1039,8 @@ impl App {
             Theme::Light => ThemePreference::Light,
             Theme::Dark => ThemePreference::Dark,
         });
-        let palette = Palette::new(ctx.theme() == egui::Theme::Dark, self.settings.accent, ctx.pixels_per_point());
-        if palette != self.p || !self.rounded {
+        let palette = Palette::new(ctx.theme() == egui::Theme::Dark, self.settings.accent);
+        if (palette.dark, palette.accent) != (self.p.dark, self.p.accent) || !self.rounded {
             self.p = palette;
             palette.apply(ctx);
             self.preview_job = None;
