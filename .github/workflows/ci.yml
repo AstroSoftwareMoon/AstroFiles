@@ -37,10 +37,12 @@ jobs:
         with:
           name: screenshots
           path: shots
+      - run: tools/pack.ps1
+        shell: pwsh
       - uses: actions/upload-artifact@v7
         with:
           name: AstroFiles-windows-x64
-          path: target/release/AstroFiles.exe
+          path: release
 
   linux:
     # Only for development: Windows is the supported system.
