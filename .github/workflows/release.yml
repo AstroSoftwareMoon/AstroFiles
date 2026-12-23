@@ -17,6 +17,11 @@ jobs:
       - run: rustup update stable --no-self-update
       - run: cargo test --locked
       - run: cargo build --locked --release
+      - name: The program needs no extra DLLs
+        shell: pwsh
+        run: |
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("target/release/AstroFiles.exe"))
+          if ($text -match "(?i)vcruntime140\.dll") { throw "The C runtime isn't built in" }
       - name: Pack
         shell: pwsh
         run: |
@@ -30,4 +35,11 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME AstroFiles.exe AstroFiles-windows-x64.zip SHA256SUMS.txt --generate-notes
+        run: |
+          # The notes are the part of the changelog about this version.
+          $version = $env:GITHUB_REF_NAME.TrimStart("v")
+          $notes = ((Get-Content CHANGELOG.md -Raw) -split "(?m)^## " | Where-Object { $_ -match "^$([regex]::Escape($version))\s" }) -replace "^\S+\s+", ""
+          if (-not $notes) { throw "CHANGELOG.md says nothing about $version" }
+          Set-Content notes.md $notes
+          gh release create $env:GITHUB_REF_NAME AstroFiles.exe AstroFiles-windows-x64.zip SHA256SUMS.txt --title "AstroFiles $version" --notes-file notes.md
+          if ($LASTEXITCODE) { throw "The release could not be created" }

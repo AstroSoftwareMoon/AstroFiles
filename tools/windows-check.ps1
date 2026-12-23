@@ -44,8 +44,10 @@ function Press {
             default { [Win.Keyboard]::VkKeyScan([char]"$key".ToLower()) -band 0xFF }
         }
     }
+    $codes = @($codes)
+    $back = @($codes); [array]::Reverse($back)
     foreach ($up in 0, 2) {
-        foreach ($code in $(if ($up) { @($codes)[-1..-@($codes).Count] } else { $codes })) {
+        foreach ($code in $(if ($up) { $back } else { $codes })) {
             $extended = if ($code -in 0x2E, 0x24) { 1 } else { 0 }
             [Win.Keyboard]::keybd_event($code, [Win.Keyboard]::MapVirtualKey($code, 0), $up + $extended, [UIntPtr]::Zero)
             Start-Sleep -Milliseconds 30
@@ -53,7 +55,7 @@ function Press {
     }
     Start-Sleep -Milliseconds 700
 }
-function Type($text) {
+function Write-Keys($text) {
     foreach ($c in $text.ToCharArray()) {
         $code = [Win.Keyboard]::VkKeyScan($c) -band 0xFF
         foreach ($up in 0, 2) { [Win.Keyboard]::keybd_event($code, [Win.Keyboard]::MapVirtualKey($code, 0), $up, [UIntPtr]::Zero) }
@@ -73,15 +75,15 @@ New-Item -ItemType Directory $work | Out-Null
 
 $app = Start-App '{"language":"en","theme":"Dark","window":[1280,800]}' $work
 Write-Host "started as: $((Get-CimInstance Win32_Process -Filter "ProcessId=$($app.Id)").CommandLine)"
-Press Ctrl Shift N; Type "made"; Press Enter
+Press Ctrl Shift N; Write-Keys "made"; Press Enter
 Check "new folder" (Test-Path (Join-Path $work "made"))
-Start-Sleep 1; Type "first"; Press Ctrl C; Press Ctrl V
+Start-Sleep 1; Write-Keys "first"; Press Ctrl C; Press Ctrl V
 Check "copy and paste" (Test-Path (Join-Path $work "first (2).txt"))
 Check "the clipboard holds a file" ([System.Windows.Forms.Clipboard]::ContainsFileDropList())
 Press Ctrl Z
 Check "undo" (-not (Test-Path (Join-Path $work "first (2).txt")))
 Start-Sleep 1
-Type "second"; Press Delete; Shot "delete"; Press Enter; Start-Sleep 1
+Write-Keys "second"; Press Delete; Shot "delete"; Press Enter; Start-Sleep 1
 Check "recycle bin: gone from the folder" (-not (Test-Path (Join-Path $work "second.txt")))
 $bin = (New-Object -ComObject Shell.Application).NameSpace(10).Items() | ForEach-Object Name
 Check "recycle bin: is in the bin" ($bin -match "^second")
