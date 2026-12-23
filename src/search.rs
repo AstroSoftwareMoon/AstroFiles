@@ -27,6 +27,8 @@ pub struct Query {
     pub newer: Option<Duration>,
     pub older: Option<Duration>,
     pub content: Option<String>,
+    /// Marked with this color, as a position in `TAGS`.
+    pub tag: Option<u8>,
 }
 
 impl Query {
@@ -49,6 +51,9 @@ impl Query {
                     (_, Some(Some(d))) => q.older = Some(d),
                     _ => known = false,
                 }
+            } else if let Some(v) = lower.strip_prefix("tag:") {
+                q.tag = crate::settings::TAGS.iter().position(|t| *t == v).map(|n| n as u8);
+                known = q.tag.is_some();
             } else if lower.starts_with("content:") {
                 let v = &token["content:".len()..];
                 if !v.is_empty() {
@@ -211,6 +216,33 @@ impl Search {
         let s = shared.clone();
         std::thread::spawn(move || {
             crate::model::scan_pool().scope(|scope| walk(scope, root, &s, &tx));
+            s.done.store(true, Ordering::Release);
+        });
+        Search { results, shared }
+    }
+
+    /// Looks only at `paths`, and not below them.
+    pub fn among(paths: Vec<PathBuf>, query: Query) -> Search {
+        let (tx, results) = unbounded();
+        let shared = Arc::new(Shared {
+            query,
+            hidden: true,
+            cancel: AtomicBool::new(false),
+            done: AtomicBool::new(false),
+            scanned: AtomicUsize::new(0),
+            found: AtomicUsize::new(0),
+        });
+        let s = shared.clone();
+        std::thread::spawn(move || {
+            for entry in paths.iter().filter_map(|p| Entry::from_path(p).ok()) {
+                if s.cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+                s.scanned.fetch_add(1, Ordering::Relaxed);
+                if s.query.matches(&entry) && s.query.matches_content(&entry) {
+                    let _ = tx.send(entry);
+                }
+            }
             s.done.store(true, Ordering::Release);
         });
         Search { results, shared }

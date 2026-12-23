@@ -3,7 +3,10 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use crate::analyze::{Duplicates, Node, Task};
+use trash::TrashItem;
+
+use crate::analyze::{Duplicates, FolderSizes, Node, Task};
+use crate::compare::Comparison;
 use crate::model::{Entry, Sort, sort_entries};
 use crate::search::{Query, Search};
 
@@ -13,6 +16,9 @@ pub enum Page {
     Folder,
     Usage,
     Duplicates,
+    /// This folder and `Tab::other`, side by side.
+    Compare,
+    RecycleBin,
 }
 
 pub enum Work<T> {
@@ -76,6 +82,12 @@ pub struct Tab {
     pub usage: Option<Work<Node>>,
     pub duplicates: Option<Work<Vec<Duplicates>>>,
     pub marked: HashSet<PathBuf>,
+    pub other: PathBuf,
+    pub compare: Option<Work<Comparison>>,
+    /// For each difference, whether to copy it to the right, to the left, or not.
+    pub choices: Vec<Option<bool>>,
+    pub bin: Option<Work<Result<Vec<TrashItem>, String>>>,
+    pub sizes: Option<FolderSizes>,
 }
 
 impl Tab {
@@ -110,6 +122,11 @@ impl Tab {
             usage: None,
             duplicates: None,
             marked: HashSet::new(),
+            other: PathBuf::new(),
+            compare: None,
+            choices: Vec::new(),
+            bin: None,
+            sizes: None,
         }
     }
 
@@ -133,6 +150,10 @@ impl Tab {
         self.usage = None;
         self.duplicates = None;
         self.marked.clear();
+        self.compare = None;
+        self.choices.clear();
+        self.bin = None;
+        self.sizes = None;
         self.stop_search();
         self.query.clear();
     }
@@ -145,8 +166,10 @@ impl Tab {
     }
 
     pub fn title(&self) -> String {
-        if self.page == Page::Home {
-            return crate::i18n::t("ui.home").to_string();
+        match self.page {
+            Page::Home => return crate::i18n::t("ui.home").to_string(),
+            Page::RecycleBin => return crate::i18n::t("ui.recycle_bin").to_string(),
+            _ => {}
         }
         self.path.file_name().map_or_else(|| self.path.display().to_string(), |n| n.to_string_lossy().into_owned())
     }

@@ -30,6 +30,10 @@ pub const ACCENTS: [(Color32, Color32); 7] = [
     (rgb(0xff99c8), rgb(0xbf2c77)),
 ];
 
+/// The colors of marks, in the order of `TAGS`.
+pub const TAG_COLORS: [Color32; 7] =
+    [rgb(0xe5484d), rgb(0xf08c3a), rgb(0xe3b341), rgb(0x3fb950), rgb(0x2bb3a3), rgb(0x3b8eea), rgb(0x9a6dd7)];
+
 const fn rgb(hex: u32) -> Color32 {
     Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }

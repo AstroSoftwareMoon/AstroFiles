@@ -26,6 +26,7 @@ pub use imp::*;
 mod imp {
     use super::*;
     use crate::ops::Progress;
+    pub use crate::shell::{drag_out, native_menu, thumbnail};
     use std::ffi::{OsStr, c_void};
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::fs::MetadataExt;
@@ -311,4 +312,14 @@ mod imp {
     }
 
     pub fn round_corners(_: isize) {}
+
+    pub fn thumbnail(_: &Path, _: u32, _: bool) -> Option<([usize; 2], Vec<u8>)> {
+        None
+    }
+
+    pub fn native_menu(_: isize, _: Vec<PathBuf>, _: impl FnOnce() + Send + 'static) {}
+
+    pub fn drag_out(_: isize, _: &[PathBuf]) -> bool {
+        false
+    }
 }

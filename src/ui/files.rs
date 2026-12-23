@@ -9,7 +9,7 @@ use super::chrome::{drive_name, drop_target, free_text, menu_item};
 use super::commands::Cmd;
 use super::icons::Icon;
 use super::tab::Page;
-use super::theme::{bold, font, paint_text, progress_bar};
+use super::theme::{TAG_COLORS, bold, font, paint_text, progress_bar};
 use super::{Action, App, Dragged};
 use crate::i18n::t;
 use crate::model::{Entry, SortBy, format_size, format_time};
@@ -125,7 +125,7 @@ impl App {
                 &[Cmd::NewFolder, Cmd::NewFile],
                 &[Cmd::Paste, Cmd::Undo, Cmd::SelectAll, Cmd::Refresh],
                 &[Cmd::Terminal, Cmd::Usage, Cmd::Favorite],
-                &[Cmd::Properties],
+                &[Cmd::Properties, Cmd::MoreOptions],
             ];
             for (n, group) in groups.into_iter().enumerate() {
                 if n > 0 {
@@ -149,16 +149,21 @@ impl App {
             if tab.get(row).is_some_and(|e| !tab.selected.contains(&e.path)) {
                 tab.select_only(row);
             }
+            // As in File Explorer, Shift goes straight to the complete menu.
+            if cfg!(windows) && response.ctx.input(|i| i.modifiers.shift) {
+                self.actions.push(Action::Run(Cmd::MoreOptions));
+                return;
+            }
         }
         let mut picked = None;
         response.context_menu(|ui| {
             let mut first = true;
             let groups: [&[Cmd]; 5] = [
-                &[Cmd::Open, Cmd::OpenInNewTab, Cmd::OpenWith, Cmd::RunAsAdmin],
+                &[Cmd::Open, Cmd::QuickLook, Cmd::OpenInNewTab, Cmd::OpenWith, Cmd::RunAsAdmin],
                 &[Cmd::Cut, Cmd::Copy, Cmd::CopyPath, Cmd::Rename, Cmd::Trash],
-                &[Cmd::Zip, Cmd::Unzip],
+                &[Cmd::Unzip, Cmd::Zip, Cmd::Compress, Cmd::Convert, Cmd::Checksums, Cmd::Compare],
                 &[Cmd::CopyToOther, Cmd::MoveToOther, Cmd::Favorite, Cmd::Usage],
-                &[Cmd::Properties],
+                &[Cmd::Properties, Cmd::MoreOptions],
             ];
             let one_dir = matches!(self.tab().selection().as_slice(), [e] if e.is_dir);
             for group in groups {
@@ -178,8 +183,37 @@ impl App {
                     picked = picked.take().or(menu_item(ui, self, cmd));
                 }
             }
+            ui.separator();
+            picked = picked.take().or(self.tag_row(ui));
         });
         self.actions.extend(picked);
+    }
+
+    /// A row of colors to mark the selected items with.
+    fn tag_row(&self, ui: &mut Ui) -> Option<Action> {
+        let selected = self.tab().selected_paths();
+        let current = selected.first().and_then(|p| self.settings.tags.get(p)).copied();
+        let mut picked = None;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
+            ui.add_space(8.0);
+            for (n, color) in TAG_COLORS.into_iter().enumerate() {
+                let (rect, response) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+                let on = current == Some(n as u8);
+                let radius = if response.hovered() { 8.5 } else { 7.0 };
+                ui.painter().circle_filled(rect.center(), radius, color);
+                if on {
+                    ui.painter().circle_stroke(rect.center(), 10.5, Stroke::new(1.5, self.p.text));
+                }
+                response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, crate::settings::TAGS[n]));
+                if response.on_hover_text(t("menu.tag")).clicked() {
+                    // A second click takes it away.
+                    picked = Some(Action::Tag(selected.clone(), (!on).then_some(n as u8)));
+                    ui.close();
+                }
+            }
+        });
+        picked
     }
 
     /// The widths of the columns after the name. Narrow panes have fewer.
@@ -257,7 +291,7 @@ impl App {
                     &entry.name,
                     font(13.0),
                     text,
-                    name_width - PAD - 44.0,
+                    name_width - PAD - 64.0,
                 );
                 if entry.is_link {
                     ui.painter().text(
@@ -268,6 +302,10 @@ impl App {
                         weak,
                     );
                 }
+                if let Some(&tag) = self.settings.tags.get(&entry.path) {
+                    let x = end.right() + if entry.is_link { 28.0 } else { 12.0 };
+                    ui.painter().circle_filled(pos2(x, y), 4.5, TAG_COLORS[tag as usize % 7]);
+                }
                 let kind = if self.tabs[index].in_results {
                     let dir = entry.path.parent().unwrap_or(&entry.path);
                     let shown = dir.strip_prefix(&self.tabs[index].path).unwrap_or(dir).display().to_string();
@@ -275,7 +313,12 @@ impl App {
                 } else {
                     kind_text(&entry)
                 };
-                let size = if entry.is_dir { String::new() } else { format_size(entry.size) };
+                let size = match self.sizes.get(&entry.path) {
+                    _ if !entry.is_dir => format_size(entry.size),
+                    Some((size, _)) if self.settings.folder_sizes => format_size(*size),
+                    None if self.tabs[index].sizes.is_some() && !entry.is_link => "…".to_string(),
+                    _ => String::new(),
+                };
                 let mut x = rect.left() + name_width;
                 for (n, (value, width)) in [format_time(entry.modified), kind, size].iter().zip(widths).enumerate() {
                     if width > 0.0 {
@@ -329,6 +372,10 @@ impl App {
                         let icon = Rect::from_center_size(image.center(), Vec2::splat(side));
                         self.icons.paint(ui.painter(), icon, self.icons.of(&entry), opacity);
                     }
+                }
+                if let Some(&tag) = self.settings.tags.get(&entry.path) {
+                    let at = image.right_top() + vec2(-6.0, 6.0);
+                    ui.painter().circle(at, 6.0, TAG_COLORS[tag as usize % 7], Stroke::new(1.5, p.panel));
                 }
                 let at = pos2(rect.center().x, rect.bottom() - 15.0);
                 let color = p.text.gamma_multiply(opacity);
@@ -485,42 +532,20 @@ impl App {
                 let places = self.icons.places.clone();
                 let mut cards: Vec<(std::path::PathBuf, Icon, String)> =
                     places.into_iter().map(|(path, icon, key)| (path, icon, t(key).to_string())).collect();
-                cards.extend(self.settings.favorites.iter().map(|f| {
+                let folder = |f: &std::path::PathBuf| {
                     let name =
                         f.file_name().map_or_else(|| f.display().to_string(), |n| n.to_string_lossy().into_owned());
                     (f.clone(), Icon::Folder, name)
-                }));
-                cards_layout(ui, cards.len(), vec2(210.0, 62.0), |ui, n, rect| {
-                    let (path, icon, name) = &cards[n];
-                    let response = card(ui, &p, rect, n);
-                    self.icons.paint(
-                        ui.painter(),
-                        Rect::from_center_size(rect.left_center() + vec2(32.0, 0.0), Vec2::splat(40.0)),
-                        *icon,
-                        1.0,
-                    );
-                    let left = rect.left() + 62.0;
-                    paint_text(
-                        ui,
-                        pos2(left, rect.center().y - 9.0),
-                        Align2::LEFT_CENTER,
-                        name,
-                        font(13.5),
-                        p.text,
-                        rect.width() - 70.0,
-                    );
-                    let place = path.parent().unwrap_or(path).display().to_string();
-                    paint_text(
-                        ui,
-                        pos2(left, rect.center().y + 10.0),
-                        Align2::LEFT_CENTER,
-                        &place,
-                        font(11.5),
-                        p.weak,
-                        rect.width() - 70.0,
-                    );
-                    self.card_actions(ui, &response, path);
-                });
+                };
+                cards.extend(self.settings.favorites.iter().map(folder));
+                self.folder_cards(ui, &cards, 0);
+                if !self.frequent.is_empty() {
+                    ui.add_space(18.0);
+                    ui.label(RichText::new(t("ui.frequent")).font(bold(14.0)).color(p.text));
+                    ui.add_space(6.0);
+                    let cards: Vec<_> = self.frequent.iter().map(folder).collect();
+                    self.folder_cards(ui, &cards, 2000);
+                }
                 ui.add_space(18.0);
                 ui.label(RichText::new(t("ui.drives")).font(bold(14.0)).color(p.text));
                 ui.add_space(6.0);
@@ -562,6 +587,41 @@ impl App {
                     self.card_actions(ui, &response, &drive.path);
                 });
             });
+        });
+    }
+
+    fn folder_cards(&mut self, ui: &mut Ui, cards: &[(std::path::PathBuf, Icon, String)], first: usize) {
+        let p = self.p;
+        cards_layout(ui, cards.len(), vec2(210.0, 62.0), |ui, n, rect| {
+            let (path, icon, name) = &cards[n];
+            let response = card(ui, &p, rect, first + n);
+            self.icons.paint(
+                ui.painter(),
+                Rect::from_center_size(rect.left_center() + vec2(32.0, 0.0), Vec2::splat(40.0)),
+                *icon,
+                1.0,
+            );
+            let left = rect.left() + 62.0;
+            paint_text(
+                ui,
+                pos2(left, rect.center().y - 9.0),
+                Align2::LEFT_CENTER,
+                name,
+                font(13.5),
+                p.text,
+                rect.width() - 70.0,
+            );
+            let place = path.parent().unwrap_or(path).display().to_string();
+            paint_text(
+                ui,
+                pos2(left, rect.center().y + 10.0),
+                Align2::LEFT_CENTER,
+                &place,
+                font(11.5),
+                p.weak,
+                rect.width() - 70.0,
+            );
+            self.card_actions(ui, &response, path);
         });
     }
 

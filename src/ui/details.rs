@@ -57,21 +57,17 @@ impl App {
         let preview = self.details.as_ref().filter(|d| d.0 == entry.path).and_then(|d| d.2.as_ref());
         let mut dimensions = None;
         if let Some((texture, size)) = &image {
-            let aspect = size[1] as f32 / size[0].max(1) as f32;
+            // Windows' own pictures come without the size of the original.
+            let shape = if size[0] > 0 { vec2(size[0] as f32, size[1] as f32) } else { texture.resolution_vec2() };
+            let aspect = shape.y / shape.x.max(1.0);
             let height = (width * aspect).clamp(60.0, 380.0);
             let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
             paint_image(ui, texture, rect, 4, 1.0);
-            dimensions = Some(format!("{} × {}", size[0], size[1]));
+            if size[0] > 0 {
+                dimensions = Some(format!("{} × {}", size[0], size[1]));
+            }
         } else if let Some(Preview::Text { text, ext }) = preview {
-            let cached = self.preview_job.as_ref().filter(|j| j.0 == entry.path && j.1 == p.dark);
-            let job = match cached {
-                Some(job) => job.2.clone(),
-                None => {
-                    let job = highlight(text, ext, &p);
-                    self.preview_job = Some((entry.path.clone(), p.dark, job.clone()));
-                    job
-                }
-            };
+            let job = highlighted(&mut self.preview_job, &p, &entry.path, text, ext);
             Frame::new().fill(p.raised).stroke(Stroke::new(1.0, p.border)).corner_radius(4).inner_margin(8).show(
                 ui,
                 |ui| {
@@ -96,7 +92,7 @@ impl App {
         heading(ui, &entry.name);
         ui.add_space(4.0);
         row(ui, &p, t("col.kind"), &kind_text(&entry));
-        if !entry.is_dir {
+        if !entry.is_dir || self.sizes.contains_key(&entry.path) {
             row(ui, &p, t("col.size"), &format_size(entry.size));
         }
         if let Some(Preview::Folder { folders, files }) = preview {
@@ -132,12 +128,34 @@ impl App {
             if ui.button(format!("{}  {}", i::ARROW_SQUARE_OUT, t("menu.open"))).clicked() {
                 picked = Some(Cmd::Open);
             }
+            if ui.button(format!("{}  {}", i::MAGNIFYING_GLASS_PLUS, t("menu.quick_look"))).clicked() {
+                picked = Some(Cmd::QuickLook);
+            }
             if ui.button(format!("{}  {}", i::INFO, t("menu.properties"))).clicked() {
                 picked = Some(Cmd::Properties);
             }
         });
         self.actions.extend(picked.map(Action::Run));
     }
+}
+
+/// The path and the theme that a colored text is for.
+pub(super) type TextCache = Option<(std::path::PathBuf, bool, LayoutJob)>;
+
+/// The colored text of a preview, which is kept as long as it's shown.
+pub(super) fn highlighted(
+    cache: &mut TextCache,
+    p: &Palette,
+    path: &std::path::Path,
+    text: &str,
+    ext: &str,
+) -> LayoutJob {
+    if let Some((_, _, job)) = cache.as_ref().filter(|j| j.0 == path && j.1 == p.dark) {
+        return job.clone();
+    }
+    let job = highlight(text, ext, p);
+    *cache = Some((path.to_path_buf(), p.dark, job.clone()));
+    job
 }
 
 fn heading(ui: &mut Ui, text: &str) {

@@ -2,7 +2,7 @@
 name = "astrofiles"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.92"
+rust-version = "1.93"
 description = "A free, fast and beautiful file explorer for Windows 10 and 11"
 license = "MIT"
 repository = "https://github.com/AstroSoftwareMoon/AstroFiles"
@@ -23,7 +23,7 @@ eframe = { version = "0.38", default-features = false, features = ["glow", "defa
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff"] }
 notify = "9"
 trash = "5"
-zip = { version = "9", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate", "aes-crypto", "chrono"] }
 blake3 = "1"
 rayon = "1"
 crossbeam-channel = "0.5"
@@ -32,6 +32,15 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dirs = "7"
 raw-window-handle = "0.6"
+sevenz-rust2 = "0.30"
+tar = { version = "0.4", default-features = false }
+flate2 = "1"
+regex = "1"
+sha2 = "0.11.3"
+sha1 = "0.11.0"
+md-5 = "0.11.0"
+bzip2 = "0.6"
+lzma-rust2 = "0.27"
 
 
 [target.'cfg(windows)'.dependencies]
@@ -41,6 +50,12 @@ clipboard-win = { version = "5", features = ["std"] }
 windows-sys = { version = "0.101", features = [
   "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Storage_FileSystem", "Win32_System_Registry", "Win32_Security",
   "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_Globalization",
+] }
+
+windows = { version = "0.62", features = [
+  "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Ole",
+  "Win32_System_SystemServices", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_Shell_Common",
+  "Win32_UI_WindowsAndMessaging",
 ] }
 
 [target.'cfg(not(windows))'.dependencies]

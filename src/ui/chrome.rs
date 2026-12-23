@@ -10,12 +10,12 @@ use eframe::egui::{self, *};
 use super::commands::{Cmd, Command};
 use super::icons::Icon;
 use super::tab::Page;
-use super::theme::{Palette, bold, font, icon_button, paint_text, progress_bar};
+use super::theme::{Palette, TAG_COLORS, bold, font, icon_button, paint_text, progress_bar};
 use super::{Action, App, Dragged};
 use crate::i18n::{t, tf};
 use crate::model::format_size;
 use crate::platform::DriveKind;
-use crate::settings::View;
+use crate::settings::{TAGS, View};
 
 const TITLE_HEIGHT: f32 = 40.0;
 
@@ -147,8 +147,13 @@ impl App {
                     ui.painter().text(icon.center(), Align2::CENTER_CENTER, i::HOUSE_SIMPLE, font(15.0), p.accent);
                 }
                 Page::Folder => self.icons.paint(ui.painter(), icon, self.icons.of_path(&tab.path), 1.0),
-                Page::Usage | Page::Duplicates => {
-                    let glyph = if tab.page == Page::Usage { i::CHART_PIE_SLICE } else { i::COPY_SIMPLE };
+                _ => {
+                    let glyph = match tab.page {
+                        Page::Usage => i::CHART_PIE_SLICE,
+                        Page::Compare => i::GIT_DIFF,
+                        Page::RecycleBin => i::RECYCLE,
+                        _ => i::COPY_SIMPLE,
+                    };
                     ui.painter().text(icon.center(), Align2::CENTER_CENTER, glyph, font(15.0), p.accent);
                 }
             }
@@ -229,15 +234,15 @@ impl App {
                 self.menu(
                     ui,
                     &format!("{}  {}", i::LIST_BULLETS, t("ui.view")),
-                    &[&[Cmd::ListView, Cmd::GridView], &[Cmd::Details, Cmd::Split, Cmd::Hidden]],
+                    &[&[Cmd::ListView, Cmd::GridView], &[Cmd::Details, Cmd::Split, Cmd::Hidden, Cmd::FolderSizes]],
                 );
                 self.menu(
                     ui,
                     i::DOTS_THREE,
                     &[
                         &[Cmd::Undo, Cmd::SelectAll, Cmd::InvertSelection],
-                        &[Cmd::Zip, Cmd::Unzip, Cmd::CopyPath, Cmd::Terminal],
-                        &[Cmd::Usage, Cmd::Duplicates],
+                        &[Cmd::Zip, Cmd::Unzip, Cmd::Checksums, Cmd::Convert, Cmd::CopyPath, Cmd::Terminal],
+                        &[Cmd::GoTo, Cmd::Usage, Cmd::Duplicates, Cmd::Compare],
                         &[Cmd::Palette, Cmd::Shortcuts, Cmd::Settings, Cmd::About],
                     ],
                 );
@@ -507,8 +512,33 @@ impl App {
                         response.on_hover_text(free_text(&drive));
                     }
                 }
+                line(ui, &p);
+                let on = self.tab().page == Page::RecycleBin;
+                if place(ui, &p, Mark::Glyph(i::RECYCLE, p.weak), t("ui.recycle_bin"), on, None).clicked() {
+                    self.actions.push(Action::Run(Cmd::RecycleBin));
+                }
+                self.tag_places(ui);
             });
         });
+    }
+
+    /// The colors that are in use, to see all that is marked with one.
+    fn tag_places(&mut self, ui: &mut Ui) {
+        let mut counts = [0usize; TAG_COLORS.len()];
+        for tag in self.settings.tags.values() {
+            counts[*tag as usize % TAG_COLORS.len()] += 1;
+        }
+        if counts.iter().all(|&n| n == 0) {
+            return;
+        }
+        line(ui, &self.p);
+        for (n, count) in counts.into_iter().enumerate().filter(|c| c.1 > 0) {
+            let on = self.tab().query == format!("tag:{}", TAGS[n]);
+            let name = format!("{}  ({count})", t(TAG_KEYS[n]));
+            if place(ui, &self.p, Mark::Glyph(i::TAG, TAG_COLORS[n]), &name, on, None).clicked() {
+                self.actions.push(Action::ShowTag(n as u8));
+            }
+        }
     }
 
     fn place(&mut self, ui: &mut Ui, path: &Path, icon: Option<Icon>, name: &str) -> Response {
@@ -634,6 +664,8 @@ pub fn free_text(drive: &crate::platform::Drive) -> String {
     t("ui.free_of").replacen("{}", &format_size(drive.free), 1).replacen("{}", &format_size(drive.total), 1)
 }
 
+const TAG_KEYS: [&str; 7] = ["tag.red", "tag.orange", "tag.yellow", "tag.green", "tag.teal", "tag.blue", "tag.purple"];
+
 enum Mark<'a> {
     Glyph(&'a str, Color32),
     Icon(Icon, &'a App),
@@ -713,7 +745,7 @@ pub fn select_text(ctx: &Context, id: Id, from: usize, to: usize) {
 }
 
 /// Resolves `~` and Windows variables such as `%APPDATA%`.
-fn expand(text: &str) -> PathBuf {
+pub(super) fn expand(text: &str) -> PathBuf {
     if let Some(rest) = text.strip_prefix('~')
         && let Some(home) = dirs::home_dir()
     {

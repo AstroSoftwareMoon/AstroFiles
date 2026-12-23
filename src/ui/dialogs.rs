@@ -7,6 +7,8 @@ use eframe::egui::*;
 
 use super::chrome::select_text;
 use super::commands::{COMMANDS, Cmd};
+use super::forms::{Compress, Pictures, Sums};
+use super::goto::GoTo;
 use super::theme::{ACCENTS, Palette, bold, font, paint_text, primary_button};
 use super::{Action, App, count_names};
 use crate::i18n::{self, LANGUAGES, t, tf};
@@ -14,13 +16,56 @@ use crate::model::fold;
 use crate::ops::{self, Conflict, Op};
 use crate::settings::Theme;
 
+/// Renames many files at once.
+#[derive(Default)]
+pub struct Batch {
+    paths: Vec<PathBuf>,
+    pattern: String,
+    find: String,
+    regex: bool,
+    replace: String,
+    first: usize,
+}
+
 pub enum Dialog {
-    Rename { path: PathBuf, name: String, opened: bool },
-    New { dir: PathBuf, name: String, folder: bool, opened: bool },
-    Batch { paths: Vec<PathBuf>, pattern: String, find: String, replace: String, first: usize },
-    Delete { paths: Vec<PathBuf>, forever: bool },
-    Conflict { from: Vec<PathBuf>, to: PathBuf, moving: bool, taken: Vec<String> },
-    Palette { query: String, row: usize },
+    Rename {
+        path: PathBuf,
+        name: String,
+        opened: bool,
+    },
+    New {
+        dir: PathBuf,
+        name: String,
+        folder: bool,
+        opened: bool,
+    },
+    Batch(Batch),
+    Delete {
+        paths: Vec<PathBuf>,
+        forever: bool,
+    },
+    Conflict {
+        from: Vec<PathBuf>,
+        to: PathBuf,
+        moving: bool,
+        taken: Vec<String>,
+    },
+    Password {
+        archive: PathBuf,
+        to: PathBuf,
+        password: String,
+        wrong: bool,
+    },
+    Compress(Compress),
+    Checksums(Sums),
+    Convert(Pictures),
+    /// Deletes items of the recycle bin.
+    Purge(Vec<trash::TrashItem>),
+    GoTo(GoTo),
+    Palette {
+        query: String,
+        row: usize,
+    },
     Settings,
     Shortcuts,
     About,
@@ -42,12 +87,12 @@ impl Dialog {
     }
 
     pub fn batch(paths: Vec<PathBuf>) -> Dialog {
-        Dialog::Batch { paths, pattern: "{name}".into(), find: String::new(), replace: String::new(), first: 1 }
+        Dialog::Batch(Batch { paths, pattern: "{name}".into(), first: 1, ..Batch::default() })
     }
 }
 
 /// What a dialog wants to happen next.
-enum Next {
+pub(super) enum Next {
     Stay,
     Close,
     Do(Action),
@@ -104,9 +149,7 @@ impl App {
                     _ => Next::Stay,
                 }
             }
-            Dialog::Batch { paths, pattern, find, replace, first } => {
-                self.batch_dialog(ui, paths, pattern, find, replace, first)
-            }
+            Dialog::Batch(state) => self.batch_dialog(ui, state),
             Dialog::Delete { paths, forever } => {
                 ui.set_width(400.0);
                 let title = t(if *forever { "ui.delete_title" } else { "ui.trash_title" });
@@ -156,6 +199,25 @@ impl App {
                     next = Next::Close;
                 }
                 next
+            }
+            Dialog::Password { archive, to, password, wrong } => {
+                self.password_dialog(ui, archive, to, password, *wrong)
+            }
+            Dialog::Compress(state) => self.compress_dialog(ui, state),
+            Dialog::Checksums(state) => self.checksums_dialog(ui, state),
+            Dialog::Convert(state) => self.convert_dialog(ui, state),
+            Dialog::GoTo(state) => self.go_to_dialog(ui, state),
+            Dialog::Purge(items) => {
+                ui.set_width(400.0);
+                ui.label(RichText::new(App::purge_title(items)).font(bold(17.0)));
+                ui.add_space(4.0);
+                name_list(ui, &p, items.iter().map(|i| i.name.to_string_lossy().into_owned()));
+                ui.label(RichText::new(t("ui.delete_warning")).color(p.danger));
+                match buttons(ui, &p, t("menu.delete"), p.danger, true) {
+                    Some(true) => Next::Do(Action::Start(Op::Purge(std::mem::take(items)))),
+                    Some(false) => Next::Close,
+                    None => Next::Stay,
+                }
             }
             Dialog::Palette { query, row } => self.command_palette(ui, query, row),
             Dialog::Settings => self.settings_dialog(ui),
@@ -220,15 +282,8 @@ impl App {
         (buttons(ui, &p, t("ui.ok"), p.accent, problem.is_none()), problem.is_none())
     }
 
-    fn batch_dialog(
-        &self,
-        ui: &mut Ui,
-        paths: &[PathBuf],
-        pattern: &mut String,
-        find: &mut String,
-        replace: &mut String,
-        first: &mut usize,
-    ) -> Next {
+    fn batch_dialog(&self, ui: &mut Ui, state: &mut Batch) -> Next {
+        let Batch { paths, pattern, find, regex, replace, first } = state;
         let p = self.p;
         ui.set_width(560.0);
         ui.label(RichText::new(tf("ui.batch_title", paths.len())).font(bold(17.0)));
@@ -247,6 +302,9 @@ impl App {
             ui.label(t("ui.batch_find"));
             field(ui, find);
             ui.end_row();
+            ui.label("");
+            ui.checkbox(regex, t("ui.batch_regex")).on_hover_text(t("ui.batch_regex_help"));
+            ui.end_row();
             ui.label(t("ui.batch_replace"));
             field(ui, replace);
             ui.end_row();
@@ -254,7 +312,14 @@ impl App {
             ui.add(DragValue::new(first).range(0..=999_999));
             ui.end_row();
         });
-        let names = ops::batch_names(paths, pattern, find, replace, *first);
+        let (found, problem) = match ops::Find::new(find, *regex) {
+            Ok(found) => (found, None),
+            Err(problem) => (ops::Find::Nothing, Some(problem)),
+        };
+        if let Some(problem) = &problem {
+            ui.add(Label::new(RichText::new(problem).size(12.0).color(p.danger)).truncate());
+        }
+        let names = ops::batch_names(paths, pattern, &found, replace, *first);
         let counts = count_names(names.iter());
         let bad = |k: usize| {
             let to = paths[k].with_file_name(&names[k]);
@@ -262,7 +327,7 @@ impl App {
                 || counts[&names[k].to_lowercase()] > 1
                 || (to.exists() && !paths.contains(&to))
         };
-        let valid = !(0..names.len()).any(bad);
+        let valid = problem.is_none() && !(0..names.len()).any(bad);
         ui.add_space(6.0);
         Frame::new().fill(p.raised).stroke(Stroke::new(1.0, p.border)).corner_radius(4).inner_margin(6).show(
             ui,
@@ -463,6 +528,10 @@ impl App {
         resort |= ui.checkbox(&mut s.show_hidden, t("menu.hidden")).changed();
         ui.checkbox(&mut s.confirm_trash, t("set.confirm_trash"));
         ui.checkbox(&mut s.restore_tabs, t("set.restore_tabs"));
+        if ui.checkbox(&mut s.remember, t("set.remember")).changed() && !s.remember {
+            s.visits.clear();
+            self.frequent.clear();
+        }
         if resort {
             self.resort();
         }
@@ -471,6 +540,18 @@ impl App {
         let row = vec2(ui.available_width(), 32.0);
         ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
             close = primary_button(ui, &p, t("ui.ok"), p.accent, true).clicked();
+            // For those who started with the portable program.
+            if cfg!(windows) && !crate::setup::is_installed() {
+                let button = Button::new(t("set.install")).min_size(vec2(0.0, 32.0));
+                if ui.add(button).clicked() {
+                    let started = std::env::current_exe()
+                        .and_then(|exe| std::process::Command::new(exe).arg("--install").spawn());
+                    if let Err(e) = started {
+                        self.toast(e.to_string(), true);
+                    }
+                    close = true;
+                }
+            }
         });
         if close { Next::Close } else { Next::Stay }
     }
@@ -523,7 +604,7 @@ fn name_list(ui: &mut Ui, p: &Palette, names: impl ExactSizeIterator<Item = Stri
 }
 
 /// The accepting button and Cancel. Enter accepts. `None` while undecided.
-fn buttons(ui: &mut Ui, p: &Palette, text: &str, color: Color32, enabled: bool) -> Option<bool> {
+pub(super) fn buttons(ui: &mut Ui, p: &Palette, text: &str, color: Color32, enabled: bool) -> Option<bool> {
     ui.add_space(8.0);
     let mut chosen = None;
     let row = vec2(ui.available_width(), 32.0);

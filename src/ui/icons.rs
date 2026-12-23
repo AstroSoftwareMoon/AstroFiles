@@ -89,8 +89,14 @@ impl Icons {
     }
 
     pub fn of(&self, entry: &Entry) -> Icon {
-        match entry.kind {
-            Kind::Folder => self.of_path(&entry.path),
+        if entry.is_dir { self.of_path(&entry.path) } else { Icon::of_kind(entry.kind) }
+    }
+}
+
+impl Icon {
+    pub fn of_kind(kind: Kind) -> Icon {
+        match kind {
+            Kind::Folder => Icon::Folder,
             Kind::Image => Icon::Image,
             Kind::Video => Icon::Video,
             Kind::Audio => Icon::Audio,

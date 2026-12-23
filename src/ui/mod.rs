@@ -1,33 +1,41 @@
 //! The user interface. `App` holds the state. The other files draw parts of it
 //! and queue `Action`s, which run once the frame is laid out.
 
+mod bin;
 mod chrome;
 mod commands;
+mod compare;
 mod details;
 mod dialogs;
 mod files;
+mod forms;
 mod glyphs;
+mod goto;
 mod icons;
+mod quick;
+mod setup;
 mod tab;
 mod theme;
 mod tools;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use eframe::egui::{self, *};
 use notify::Watcher;
 
 use crate::analyze;
+use crate::archive;
 use crate::i18n::{self, t, tf};
+use crate::index::Index;
 use crate::model::{self, Entry, Sort, SortBy};
 use crate::ops::{self, Conflict, Job, Op, Undo};
 use crate::platform::{self, Drive};
-use crate::preview::{Preview, Thumbnails, load_preview};
+use crate::preview::{self, Preview, Thumbnails, load_preview};
 use crate::search::{Query, Search};
-use crate::settings::{Settings, Theme, View};
+use crate::settings::{Settings, TAGS, Theme, View};
 use commands::Cmd;
 use dialogs::Dialog;
 use icons::Icons;
@@ -35,6 +43,7 @@ use tab::{Page, Tab, Work};
 use theme::Palette;
 
 pub use icons::decode;
+pub use setup::{SIZE as SETUP_SIZE, Setup};
 
 pub enum Action {
     Run(Cmd),
@@ -45,16 +54,26 @@ pub enum Action {
     CloseTab(u64),
     FocusPane(usize),
     SortBy(SortBy),
-    Drop { from: Vec<PathBuf>, to: PathBuf, copy: bool },
+    Drop {
+        from: Vec<PathBuf>,
+        to: PathBuf,
+        copy: bool,
+    },
     Start(Op),
     Unfavorite(PathBuf),
+    /// Shows a file in its folder.
+    Reveal(PathBuf),
+    /// Marks items with a color, or takes the mark away.
+    Tag(Vec<PathBuf>, Option<u8>),
+    /// Shows everything that has a color.
+    ShowTag(u8),
     Dialog(Dialog),
 }
 
 enum Msg {
     Loaded { tab: u64, generation: u64, result: Result<Vec<Entry>, String> },
     Changed(PathBuf),
-    Drives(Vec<Drive>),
+    Drives(Vec<Drive>, Vec<PathBuf>),
     Preview(PathBuf, Preview),
 }
 
@@ -82,6 +101,19 @@ pub struct App {
     dialog: Option<Dialog>,
     drives: Vec<Drive>,
     drives_at: f64,
+    /// Folders that are used a lot, for the home page.
+    frequent: Vec<PathBuf>,
+    /// Sizes of folders, and when they were measured.
+    sizes: HashMap<PathBuf, (u64, f64)>,
+    index: Option<Index>,
+    /// The next index, while it's being filled.
+    new_index: Option<Index>,
+    index_at: f64,
+    quick: Option<quick::Quick>,
+    window: isize,
+    /// When files were last dragged out of the window.
+    dragged_at: Option<Instant>,
+    release_pointer: bool,
     jobs: Vec<Job>,
     undo: Vec<Undo>,
     toasts: Vec<Toast>,
@@ -91,7 +123,7 @@ pub struct App {
     typed_at: f64,
     focus_search: bool,
     details: Option<(PathBuf, Option<std::time::SystemTime>, Option<Preview>)>,
-    preview_job: Option<(PathBuf, bool, text::LayoutJob)>,
+    preview_job: details::TextCache,
     watcher: Option<notify::RecommendedWatcher>,
     watched: HashSet<PathBuf>,
     tx: Sender<Msg>,
@@ -135,6 +167,15 @@ impl App {
             dialog: None,
             drives: Vec::new(),
             drives_at: f64::NEG_INFINITY,
+            frequent: Vec::new(),
+            sizes: HashMap::new(),
+            index: None,
+            new_index: None,
+            index_at: f64::NEG_INFINITY,
+            quick: None,
+            window: 0,
+            dragged_at: None,
+            release_pointer: false,
             jobs: Vec::new(),
             undo: Vec::new(),
             toasts: Vec::new(),
@@ -240,6 +281,9 @@ impl App {
         let here = (tab.page, tab.path.clone());
         tab.back.push(here);
         tab.forward.clear();
+        if page == Page::Folder {
+            self.settings.visit(&path);
+        }
         self.enter(id, page, path);
     }
 
@@ -261,6 +305,18 @@ impl App {
             Page::Duplicates => {
                 tab.marked.clear();
                 tab.duplicates = Some(Work::Running(analyze::duplicates(tab.path.clone())));
+            }
+            Page::Compare => {
+                tab.compare = Some(Work::Running(crate::compare::compare(tab.path.clone(), tab.other.clone())));
+            }
+            Page::RecycleBin => {
+                tab.marked.clear();
+                tab.bin = Some(Work::Running(analyze::Task::spawn(|_| {
+                    trash::os_limited::list().map_err(|e| e.to_string()).map(|mut items| {
+                        items.sort_by_key(|i| std::cmp::Reverse(i.time_deleted));
+                        items
+                    })
+                })));
             }
             Page::Folder => {
                 tab.generation += 1;
@@ -294,6 +350,7 @@ impl App {
         let tab = self.tab();
         match (tab.page, tab.path.parent().map(Path::to_path_buf)) {
             (Page::Home, _) => {}
+            (Page::Compare, _) => self.go(Page::Folder, self.tab().path.clone()),
             (page, Some(parent)) if !parent.as_os_str().is_empty() => self.go(page, parent),
             _ => self.go(Page::Home, PathBuf::new()),
         }
@@ -343,12 +400,13 @@ impl App {
 
     fn poll(&mut self, now: f64) {
         let mut changed: HashSet<PathBuf> = HashSet::new();
+        let mut loaded = Vec::new();
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
-                Msg::Loaded { tab, generation, result } => {
+                Msg::Loaded { tab: id, generation, result } => {
                     let hidden = self.settings.show_hidden;
                     let sort = self.settings.sort;
-                    let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab && t.generation == generation) else {
+                    let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id && t.generation == generation) else {
                         continue;
                     };
                     tab.loading = false;
@@ -356,6 +414,13 @@ impl App {
                         Ok(entries) => {
                             tab.entries = entries;
                             tab.error = None;
+                            if self.settings.folder_sizes {
+                                // The last ones, until they are measured again.
+                                for entry in tab.entries.iter_mut().filter(|e| e.is_dir) {
+                                    entry.size = self.sizes.get(&entry.path).map_or(0, |s| s.0);
+                                }
+                                loaded.push(id);
+                            }
                             // The order may have been changed while it loaded.
                             model::sort_entries(&mut tab.entries, sort);
                             if !tab.in_results {
@@ -373,7 +438,10 @@ impl App {
                 Msg::Changed(path) => {
                     changed.insert(path);
                 }
-                Msg::Drives(drives) => self.drives = drives,
+                Msg::Drives(drives, frequent) => {
+                    self.drives = drives;
+                    self.frequent = frequent;
+                }
                 Msg::Preview(path, preview) => {
                     if let Some((current, _, slot)) = &mut self.details
                         && *current == path
@@ -384,6 +452,10 @@ impl App {
                 }
             }
         }
+        for id in loaded {
+            self.measure_folders(id, now);
+        }
+        self.poll_sizes(now);
         for tab in self.tabs.iter_mut().filter(|t| t.page == Page::Folder) {
             if tab.stale_since.is_none() && changed.iter().any(|p| p.parent() == Some(&tab.path)) {
                 tab.stale_since = Some(now);
@@ -405,18 +477,39 @@ impl App {
         self.poll_searches(now);
         for tab in &mut self.tabs {
             let working = tab.usage.as_mut().is_some_and(|w| !w.poll() && matches!(w, Work::Running(_)))
-                | tab.duplicates.as_mut().is_some_and(|w| !w.poll() && matches!(w, Work::Running(_)));
+                | tab.duplicates.as_mut().is_some_and(|w| !w.poll() && matches!(w, Work::Running(_)))
+                | tab.bin.as_mut().is_some_and(|w| !w.poll() && matches!(w, Work::Running(_)))
+                | tab.compare.as_mut().is_some_and(|w| {
+                    let done = w.poll();
+                    if done && let Work::Done(found) = w {
+                        tab.choices = found.diffs.iter().map(|d| compare::suggest(d.state, true, true)).collect();
+                    }
+                    !done && matches!(w, Work::Running(_))
+                });
             if working {
                 self.ctx.request_repaint_after(Duration::from_millis(100));
             }
         }
+        self.poll_index(now);
         self.poll_jobs();
         if now - self.drives_at > 15.0 {
             self.drives_at = now;
             let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+            let known: HashSet<PathBuf> =
+                self.icons.places.iter().map(|p| p.0.clone()).chain(self.settings.favorites.iter().cloned()).collect();
+            let used = self.settings.frequent();
             // A network drive can take seconds to answer.
             std::thread::spawn(move || {
-                let _ = tx.send(Msg::Drives(platform::drives()));
+                let drives = platform::drives();
+                let frequent = used
+                    .into_iter()
+                    .map(|u| u.0)
+                    .filter(|p| p.parent().is_some() && !known.contains(p))
+                    .take(20)
+                    .filter(|p| p.is_dir())
+                    .take(8)
+                    .collect();
+                let _ = tx.send(Msg::Drives(drives, frequent));
                 ctx.request_repaint();
             });
         }
@@ -432,7 +525,14 @@ impl App {
                 if !query.is_empty() {
                     tab.results.clear();
                     tab.merged_at = now;
-                    tab.search = Some(Search::start(tab.path.clone(), query, hidden));
+                    tab.search = Some(match query.tag {
+                        // Marked items are found wherever they are.
+                        Some(tag) => {
+                            let marked = self.settings.tags.iter().filter(|t| *t.1 == tag).map(|t| t.0.clone());
+                            Search::among(marked.collect(), query)
+                        }
+                        None => Search::start(tab.path.clone(), query, hidden),
+                    });
                 }
             } else if tab.query_changed_at.is_some() {
                 self.ctx.request_repaint_after(Duration::from_millis(60));
@@ -473,7 +573,14 @@ impl App {
                 let more = if errors.len() > 1 { format!("  (+{})", errors.len() - 1) } else { String::new() };
                 self.toast(format!("{first}{more}"), true);
             }
+            if job.progress.is_locked()
+                && let Some((archive, to, tried)) = job.extracting
+            {
+                self.dialog = Some(Dialog::Password { archive, to, password: String::new(), wrong: tried });
+                continue;
+            }
             self.undo.extend(job.progress.undo());
+            self.settings.follow(&job.progress.moves());
             let results = job.progress.results();
             for i in 0..self.tabs.len() {
                 let tab = &mut self.tabs[i];
@@ -492,12 +599,51 @@ impl App {
                     tab.results.retain(|e| e.path.symlink_metadata().is_ok());
                     tab.rebuild(self.settings.show_hidden);
                 }
-                if tab.page == Page::Folder {
+                if matches!(tab.page, Page::Folder | Page::Compare | Page::RecycleBin) {
                     let id = tab.id;
                     self.reload(id);
                 }
             }
             self.drives_at = f64::NEG_INFINITY;
+        }
+    }
+
+    /// Starts to measure the folders of a tab that weren't measured lately.
+    fn measure_folders(&mut self, id: u64, now: f64) {
+        let i = self.index(id);
+        let dirs: Vec<PathBuf> = self.tabs[i]
+            .entries
+            .iter()
+            .filter(|e| e.is_dir && !e.is_link && self.sizes.get(&e.path).is_none_or(|s| now - s.1 > 60.0))
+            .map(|e| e.path.clone())
+            .collect();
+        let ctx = self.ctx.clone();
+        self.tabs[i].sizes = (!dirs.is_empty())
+            .then(|| analyze::FolderSizes::start(dirs, move || ctx.request_repaint_after(Duration::from_millis(50))));
+    }
+
+    fn poll_sizes(&mut self, now: f64) {
+        let by_size = self.settings.sort.by == SortBy::Size;
+        for tab in &mut self.tabs {
+            let Some(sizes) = &tab.sizes else { continue };
+            let found: HashMap<PathBuf, u64> = sizes.results.try_iter().collect();
+            if found.is_empty() {
+                continue;
+            }
+            let mut missing = false;
+            for entry in tab.entries.iter_mut().filter(|e| e.is_dir) {
+                match found.get(&entry.path) {
+                    Some(&size) => entry.size = size,
+                    None => missing |= !self.sizes.contains_key(&entry.path) && !entry.is_link,
+                }
+            }
+            self.sizes.extend(found.into_iter().map(|(path, size)| (path, (size, now))));
+            if by_size && !missing {
+                tab.sort(self.settings.sort, self.settings.show_hidden);
+            }
+        }
+        if self.sizes.len() > 50_000 {
+            self.sizes.clear();
         }
     }
 
@@ -532,8 +678,18 @@ impl App {
             Cmd::RunAsAdmin => {
                 some && tab.selection().iter().all(|e| matches!(e.ext.as_str(), "exe" | "msi" | "bat" | "cmd"))
             }
-            Cmd::Unzip => some && tab.selection().iter().all(|e| matches!(e.ext.as_str(), "zip" | "jar")),
-            Cmd::CopyPath | Cmd::Properties | Cmd::Terminal | Cmd::Favorite | Cmd::Duplicates => tab.page != Page::Home,
+            Cmd::Unzip => some && tab.selection().iter().all(|e| !e.is_dir && archive::can_extract(&e.name)),
+            Cmd::Compress => some,
+            Cmd::Checksums => some && matches!(tab.selection().as_slice(), [one] if !one.is_dir),
+            Cmd::Convert => some && tab.selection().iter().all(|e| !e.is_dir && preview::is_image(&e.ext)),
+            Cmd::QuickLook => some && tab.selection().len() == 1,
+            Cmd::MoreOptions => cfg!(windows) && folder,
+            Cmd::Compare => self.compared().is_some(),
+            Cmd::Terminal | Cmd::Duplicates if tab.page == Page::RecycleBin => false,
+            Cmd::Usage => tab.page != Page::RecycleBin,
+            Cmd::CopyPath | Cmd::Properties | Cmd::Terminal | Cmd::Favorite | Cmd::Duplicates => {
+                !matches!(tab.page, Page::Home | Page::RecycleBin)
+            }
             Cmd::Paste | Cmd::NewFolder | Cmd::NewFile => folder && !tab.in_results && tab.error.is_none(),
             Cmd::SelectAll | Cmd::InvertSelection | Cmd::Search => folder,
             Cmd::EditPath => true,
@@ -547,6 +703,27 @@ impl App {
                 some && self.panes.len() > 1 && self.other_tab().is_some_and(|t| t.page == Page::Folder)
             }
             _ => true,
+        }
+    }
+
+    /// The two folders to compare: those that are selected, or those on screen.
+    fn compared(&self) -> Option<(PathBuf, PathBuf)> {
+        let tab = self.tab();
+        if tab.page != Page::Folder {
+            return None;
+        }
+        if let [a, b] = tab.selection().as_slice()
+            && a.is_dir
+            && b.is_dir
+        {
+            return Some((a.path.clone(), b.path.clone()));
+        }
+        let shown: Vec<&Tab> = self.panes.iter().map(|&id| &self.tabs[self.index(id)]).collect();
+        match shown.as_slice() {
+            [a, b] if a.page == Page::Folder && b.page == Page::Folder && a.path != b.path => {
+                Some((a.path.clone(), b.path.clone()))
+            }
+            _ => None,
         }
     }
 
@@ -590,6 +767,27 @@ impl App {
             }
             Action::Start(op) => self.start(op),
             Action::Unfavorite(path) => self.settings.favorites.retain(|f| *f != path),
+            Action::Reveal(path) => {
+                if let Some(folder) = path.parent() {
+                    self.go(Page::Folder, folder.to_path_buf());
+                    self.tab_mut().select_when_loaded = vec![path];
+                }
+            }
+            Action::Tag(paths, tag) => {
+                for path in paths {
+                    match tag {
+                        Some(tag) => self.settings.tags.insert(path, tag),
+                        None => self.settings.tags.remove(&path),
+                    };
+                }
+            }
+            Action::ShowTag(tag) => {
+                if self.tab().page != Page::Folder {
+                    self.go(Page::Folder, dirs::home_dir().unwrap_or_else(|| PathBuf::from("/")));
+                }
+                self.tab_mut().query = format!("tag:{}", TAGS[tag as usize % TAGS.len()]);
+                self.query_changed();
+            }
             Action::Dialog(dialog) => self.dialog = Some(dialog),
         }
     }
@@ -667,6 +865,7 @@ impl App {
                 self.dialog = Some(Dialog::Delete { paths: selected, forever: cmd == Cmd::Delete });
             }
             Cmd::Undo => match self.undo.pop() {
+                Some(Undo::Undelete(paths)) => self.start(Op::Undelete(paths)),
                 Some(Undo::Rename(pairs)) => self.start_undo(Op::Rename(pairs)),
                 Some(Undo::Trash(paths)) => {
                     let paths: Vec<PathBuf> = paths.into_iter().filter(|p| p.exists()).collect();
@@ -686,12 +885,13 @@ impl App {
                 let dir = selected[0].parent().unwrap_or(&here).to_path_buf();
                 let safe = stem.replace([':', '\\', '/'], "");
                 let archive = ops::free_name(&dir.join(format!("{safe}.zip")));
-                self.start(Op::Zip { from: selected, archive });
+                self.start(Op::Compress { from: selected, archive, password: None });
             }
             Cmd::Unzip => {
                 for archive in selected {
-                    let to = archive.with_extension("");
-                    self.start(Op::Unzip { archive, to });
+                    let name = archive.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    let to = archive.with_file_name(archive::stem(&name));
+                    self.start(Op::Extract { archive, to, password: None });
                 }
             }
             Cmd::SelectAll => {
@@ -794,6 +994,36 @@ impl App {
             Cmd::Shortcuts => self.dialog = Some(Dialog::Shortcuts),
             Cmd::Palette => self.dialog = Some(Dialog::Palette { query: String::new(), row: 0 }),
             Cmd::About => self.dialog = Some(Dialog::About),
+            Cmd::QuickLook => self.quick = Some(quick::Quick::default()),
+            Cmd::GoTo => self.open_go_to(),
+            Cmd::MoreOptions => {
+                let paths = if selected.is_empty() { vec![here] } else { selected };
+                let ctx = self.ctx.clone();
+                platform::native_menu(self.window, paths, move || ctx.request_repaint());
+            }
+            Cmd::Compress => self.dialog = Some(Dialog::compress(selected, &self.tab().title())),
+            Cmd::Checksums => self.dialog = selected.into_iter().next().map(Dialog::checksums),
+            Cmd::Convert => self.dialog = Some(Dialog::convert(selected)),
+            Cmd::FolderSizes => {
+                self.settings.folder_sizes ^= true;
+                for i in 0..self.tabs.len() {
+                    self.tabs[i].sizes = None;
+                    if self.tabs[i].page == Page::Folder {
+                        self.reload(self.tabs[i].id);
+                    }
+                }
+            }
+            Cmd::Compare => {
+                if let Some((left, right)) = self.compared() {
+                    let id = self.open_tab(None);
+                    let i = self.index(id);
+                    self.tabs[i].other = right;
+                    self.panes = vec![id];
+                    self.focus = 0;
+                    self.enter(id, Page::Compare, left);
+                }
+            }
+            Cmd::RecycleBin => self.go(Page::RecycleBin, PathBuf::new()),
         }
         if let Some(e) = shell_error {
             // 1223: the person closed the administrator prompt.
@@ -816,6 +1046,7 @@ impl App {
                 if let Some(e) = progress.errors.lock().unwrap().first() {
                     self.toast(e.clone(), true);
                 }
+                self.settings.follow(&progress.moves());
                 for i in 0..self.tabs.len() {
                     if self.tabs[i].page == Page::Folder {
                         self.tabs[i].select_when_loaded = progress.results();
@@ -830,7 +1061,18 @@ impl App {
         if self.dialog.is_some() || ctx.text_edit_focused() || Popup::is_any_open(ctx) {
             return;
         }
-        if let Some(cmd) = ctx.input_mut(commands::pressed) {
+        if self.quick.is_some() {
+            let close = ctx.input_mut(|i| {
+                i.consume_key(Modifiers::NONE, Key::Space) || i.consume_key(Modifiers::NONE, Key::Escape)
+            });
+            if close {
+                self.quick = None;
+                return;
+            }
+        }
+        // In the middle of a name, a space is part of it.
+        let in_name = !self.typed.is_empty() && now - self.typed_at < 0.9 && ctx.input(|i| i.key_pressed(Key::Space));
+        if !in_name && let Some(cmd) = ctx.input_mut(commands::pressed) {
             self.actions.push(Action::Run(cmd));
             return;
         }
@@ -920,6 +1162,12 @@ impl App {
             (paths, !i.modifiers.shift)
         });
         let paths: Vec<PathBuf> = paths;
+        // Files that left this window and came back: the same as inside it.
+        let copy = if self.dragged_at.is_some_and(|at| at.elapsed().as_secs_f32() < 1.0) {
+            ctx.input(|i| i.modifiers.command)
+        } else {
+            copy
+        };
         let tab = self.tab();
         if !paths.is_empty() && tab.page == Page::Folder && !tab.in_results {
             let to = tab.path.clone();
@@ -968,6 +1216,13 @@ impl eframe::App for App {
     /// The clipboard keys arrive as plain keys, since files on the clipboard
     /// would otherwise go unnoticed. Text fields still need their events.
     fn raw_input_hook(&mut self, ctx: &Context, input: &mut RawInput) {
+        if std::mem::take(&mut self.release_pointer) {
+            // The other program got the release of the button, not this one.
+            let pos = ctx.pointer_latest_pos().unwrap_or_default();
+            let modifiers = ctx.input(|i| i.modifiers);
+            let button = PointerButton::Primary;
+            input.events.insert(0, Event::PointerButton { pos, button, pressed: false, modifiers });
+        }
         if !ctx.text_edit_focused() {
             return;
         }
@@ -993,7 +1248,7 @@ impl eframe::App for App {
         self.thumbs.update(&ctx);
         self.keyboard(&ctx, now);
         self.accept_dropped_files(&ctx);
-        if self.settings.show_details {
+        if self.settings.show_details || self.quick.is_some() {
             self.load_details();
         }
 
@@ -1008,6 +1263,7 @@ impl eframe::App for App {
         CentralPanel::default()
             .frame(Frame::new().fill(self.p.bg).inner_margin(Margin::ZERO))
             .show(ui, |ui| self.panes(ui));
+        self.quick_look(&ctx);
         self.dialogs(&ctx);
         self.overlays(&ctx, now);
         chrome::resize_edges(&ctx);
@@ -1022,6 +1278,7 @@ impl eframe::App for App {
         }
         self.update_watches();
         self.handle_close(&ctx);
+        self.drag_out(&ctx);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -1038,6 +1295,26 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// Hands dragged files to Windows once the pointer leaves the window, so
+    /// that they can be dropped on other programs.
+    fn drag_out(&mut self, ctx: &Context) {
+        if !cfg!(windows) || !DragAndDrop::has_payload_of_type::<Dragged>(ctx) {
+            return;
+        }
+        let outside = ctx.pointer_latest_pos().is_some_and(|pos| !ctx.content_rect().contains(pos));
+        if !outside || !ctx.input(|i| i.pointer.primary_down()) {
+            return;
+        }
+        if let Some(dragged) = DragAndDrop::take_payload::<Dragged>(ctx) {
+            ctx.stop_dragging();
+            platform::drag_out(self.window, &dragged.0);
+            // This took as long as the person did.
+            self.dragged_at = Some(Instant::now());
+            self.release_pointer = true;
+            ctx.request_repaint();
+        }
+    }
+
     fn style(&mut self, ctx: &Context, frame: &eframe::Frame) {
         ctx.set_theme(match self.settings.theme {
             Theme::System => ThemePreference::System,
@@ -1056,7 +1333,8 @@ impl App {
             if let Ok(handle) = frame.window_handle()
                 && let RawWindowHandle::Win32(handle) = handle.as_raw()
             {
-                platform::round_corners(handle.hwnd.get());
+                self.window = handle.hwnd.get();
+                platform::round_corners(self.window);
             }
         }
         // The context is locked while its input is read.
@@ -1108,6 +1386,8 @@ impl App {
                     Page::Folder => self.file_page(ui, i, n > 1),
                     Page::Usage => self.usage_page(ui, i),
                     Page::Duplicates => self.duplicates_page(ui, i),
+                    Page::Compare => self.compare_page(ui, i),
+                    Page::RecycleBin => self.bin_page(ui, i),
                 }
             });
         }

@@ -13,13 +13,15 @@ use crate::i18n::{t, tf};
 use crate::model::{format_size, format_time};
 use crate::ops::Op;
 
-fn working(ui: &mut Ui, p: &Palette, files: u64, bytes: u64) {
+pub(super) fn working(ui: &mut Ui, p: &Palette, files: u64, bytes: u64) {
     ui.vertical_centered(|ui| {
         ui.add_space(ui.available_height() * 0.35);
         ui.add(Spinner::new().size(34.0).color(p.accent));
         ui.add_space(8.0);
-        ui.label(RichText::new(tf("tool.scanned", files)).color(p.weak));
-        ui.label(RichText::new(format_size(bytes)).color(p.weak));
+        if files > 0 {
+            ui.label(RichText::new(tf("tool.scanned", files)).color(p.weak));
+            ui.label(RichText::new(format_size(bytes)).color(p.weak));
+        }
     });
 }
 
@@ -162,7 +164,7 @@ impl App {
         }
     }
 
-    fn reveal(&mut self, folder: PathBuf, path: PathBuf) {
+    pub(super) fn reveal(&mut self, folder: PathBuf, path: PathBuf) {
         let id = self.open_tab(Some(folder));
         self.show_tab(id);
         let i = self.index(id);

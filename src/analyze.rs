@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::SystemTime;
 
-use crossbeam_channel::{Receiver, bounded};
+use crossbeam_channel::{Receiver, bounded, unbounded};
 use rayon::prelude::*;
 
 /// Work on another thread, whose result can be polled. Dropping it stops the work.
@@ -25,13 +25,13 @@ pub struct Monitor {
 }
 
 impl Monitor {
-    fn cancelled(&self) -> bool {
+    pub fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
     }
 }
 
 impl<T: Send + 'static> Task<T> {
-    fn spawn(work: impl FnOnce(&Monitor) -> T + Send + 'static) -> Task<T> {
+    pub fn spawn(work: impl FnOnce(&Monitor) -> T + Send + 'static) -> Task<T> {
         let (tx, result) = bounded(1);
         let monitor = Arc::new(Monitor::default());
         let m = monitor.clone();
@@ -263,6 +263,107 @@ fn hash_file(path: &Path, limit: Option<u64>, m: &Monitor) -> Option<blake3::Has
     }
 }
 
+/// The checksums of one file, all from reading it once.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Checksums {
+    pub md5: String,
+    pub sha1: String,
+    pub sha256: String,
+    pub blake3: String,
+}
+
+impl Checksums {
+    pub fn all(&self) -> [(&'static str, &str); 4] {
+        [("SHA-256", &self.sha256), ("SHA-1", &self.sha1), ("MD5", &self.md5), ("BLAKE3", &self.blake3)]
+    }
+}
+
+pub fn checksums(path: PathBuf) -> Task<Result<Checksums, String>> {
+    Task::spawn(move |m| hash_all(&path, m).map_err(|e| e.to_string()))
+}
+
+fn hash_all(path: &Path, m: &Monitor) -> std::io::Result<Checksums> {
+    use sha2::Digest;
+    let mut file = fs::File::open(path)?;
+    let (mut md5, mut sha1, mut sha256) = (md5::Md5::new(), sha1::Sha1::new(), sha2::Sha256::new());
+    let mut blake3 = blake3::Hasher::new();
+    let mut buffer = vec![0u8; 1024 * 1024];
+    loop {
+        if m.cancelled() {
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        let data = &buffer[..n];
+        // Each on its own core, since MD5 and SHA-1 take much longer.
+        rayon::scope(|s| {
+            s.spawn(|_| md5.update(data));
+            s.spawn(|_| sha1.update(data));
+            s.spawn(|_| sha256.update(data));
+            blake3.update(data);
+        });
+        m.bytes.fetch_add(n as u64, Ordering::Relaxed);
+    }
+    let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    Ok(Checksums {
+        md5: hex(&md5.finalize()),
+        sha1: hex(&sha1.finalize()),
+        sha256: hex(&sha256.finalize()),
+        blake3: blake3.finalize().to_hex().to_string(),
+    })
+}
+
+/// The sizes of folders, which arrive one by one. Dropping it stops the work.
+pub struct FolderSizes {
+    pub results: Receiver<(PathBuf, u64)>,
+    monitor: Arc<Monitor>,
+}
+
+impl FolderSizes {
+    pub fn start(dirs: Vec<PathBuf>, wake: impl Fn() + Send + 'static) -> FolderSizes {
+        let (tx, results) = unbounded();
+        let monitor = Arc::new(Monitor::default());
+        let m = monitor.clone();
+        std::thread::spawn(move || {
+            for dir in dirs {
+                let size = crate::model::scan_pool().install(|| total_size(&dir, &m));
+                // A size that was cut short would be wrong.
+                if m.cancelled() || tx.send((dir, size)).is_err() {
+                    return;
+                }
+                wake();
+            }
+        });
+        FolderSizes { results, monitor }
+    }
+}
+
+impl Drop for FolderSizes {
+    fn drop(&mut self) {
+        self.monitor.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+fn total_size(dir: &Path, m: &Monitor) -> u64 {
+    if m.cancelled() {
+        return 0;
+    }
+    let Ok(entries) = fs::read_dir(dir) else { return 0 };
+    let mut size = 0;
+    let mut dirs = Vec::new();
+    for entry in entries.filter_map(Result::ok) {
+        let Ok(meta) = entry.metadata() else { continue };
+        if meta.is_dir() {
+            dirs.push(entry.path());
+        } else if meta.is_file() {
+            size += meta.len();
+        }
+    }
+    size + dirs.par_iter().map(|d| total_size(d, m)).sum::<u64>()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,6 +379,31 @@ mod tests {
         assert_eq!((node.size, node.files), (1000, 3));
         assert_eq!(node.children[0].name, "a");
         assert_eq!(node.children[0].size, 900);
+    }
+
+    #[test]
+    fn folder_sizes_arrive() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("a/b")).unwrap();
+        fs::create_dir(dir.path().join("empty")).unwrap();
+        fs::write(dir.path().join("a/b/x"), vec![0; 700]).unwrap();
+        fs::write(dir.path().join("a/y"), vec![0; 300]).unwrap();
+        let sizes = FolderSizes::start(vec![dir.path().join("a"), dir.path().join("empty")], || {});
+        let all: Vec<u64> = sizes.results.iter().map(|r| r.1).collect();
+        assert_eq!(all, [1000, 0]);
+    }
+
+    #[test]
+    fn known_checksums() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("abc");
+        fs::write(&path, "abc").unwrap();
+        let sums = hash_all(&path, &Monitor::default()).unwrap();
+        assert_eq!(sums.md5, "900150983cd24fb0d6963f7d28e17f72");
+        assert_eq!(sums.sha1, "a9993e364706816aba3e25717850c26c9cd0d89d");
+        assert_eq!(sums.sha256, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(sums.blake3, "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85");
+        assert!(hash_all(dir.path(), &Monitor::default()).is_err());
     }
 
     #[test]

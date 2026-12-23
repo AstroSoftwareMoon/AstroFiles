@@ -110,8 +110,18 @@ mod tests {
             include_str!("ui/dialogs.rs"),
             include_str!("ui/details.rs"),
             include_str!("ui/tools.rs"),
+            include_str!("ui/commands.rs"),
+            include_str!("ui/bin.rs"),
+            include_str!("ui/compare.rs"),
+            include_str!("ui/forms.rs"),
+            include_str!("ui/goto.rs"),
+            include_str!("ui/quick.rs"),
+            include_str!("ui/setup.rs"),
         ];
-        let prefixes = ["kind.", "op.", "err.", "ui.", "menu.", "set.", "tool.", "key.", "col."];
+        let prefixes = [
+            "kind.", "op.", "err.", "ui.", "menu.", "set.", "tool.", "key.", "col.", "bin.", "cmp.", "goto.", "img.",
+            "setup.", "sum.", "tag.", "zip.",
+        ];
         for literal in sources.iter().flat_map(|s| s.split('"')) {
             if prefixes.iter().any(|p| literal.starts_with(p)) && !literal.contains([' ', '\n']) {
                 assert!(tables()[0].contains_key(literal), "no text for {literal}");

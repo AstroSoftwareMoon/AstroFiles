@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::{BufReader, Read};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
@@ -11,13 +11,51 @@ use crossbeam_channel::{Receiver, Sender, unbounded};
 use eframe::egui::{ColorImage, Context, TextureHandle, TextureOptions};
 use image::{DynamicImage, ImageDecoder, ImageReader};
 
+use crate::archive;
 use crate::model::{Entry, Kind};
 
 const TEXT_BYTES: u64 = 64 * 1024;
 const MAX_TEXTURES: usize = 500;
 
-pub fn can_thumbnail(ext: &str) -> bool {
+/// The size of a preview that fills the window.
+pub const LARGE: u32 = 2560;
+
+/// Images that this program reads by itself.
+pub fn is_image(ext: &str) -> bool {
     matches!(ext, "png" | "jpg" | "jpeg" | "jfif" | "gif" | "webp" | "bmp" | "ico" | "tif" | "tiff")
+}
+
+/// Files with an icon of their own.
+fn has_icon(ext: &str) -> bool {
+    matches!(ext, "exe" | "lnk" | "url" | "scr" | "appref-ms")
+}
+
+/// Whether to ask for a picture. Windows can make them for many files, which
+/// depends on the programs that are installed.
+fn can_thumbnail(entry: &Entry) -> bool {
+    if entry.is_dir {
+        return false;
+    }
+    is_image(&entry.ext)
+        || cfg!(windows)
+            && (has_icon(&entry.ext)
+                || matches!(
+                    entry.kind,
+                    Kind::Image | Kind::Video | Kind::Audio | Kind::Pdf | Kind::Document | Kind::Sheet | Kind::Slides
+                ))
+}
+
+/// A picture of any file that has one. The size is that of the original image,
+/// or zero if that isn't known.
+fn picture(path: &Path, max: u32) -> Option<Thumbnail> {
+    let ext = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    if is_image(&ext)
+        && let Some(image) = load_image(path, max)
+    {
+        return Some(image);
+    }
+    let (size, pixels) = crate::platform::thumbnail(path, max, has_icon(&ext))?;
+    Some((ColorImage::from_rgba_premultiplied(size, &pixels), [0, 0]))
 }
 
 /// Decodes an image, turned upright, no larger than `max` on either side.
@@ -72,7 +110,7 @@ impl Thumbnails {
             std::thread::spawn(move || {
                 while jobs.recv().is_ok() {
                     let Some(key) = queue.lock().unwrap().pop() else { continue };
-                    let image = load_image(&key.0, key.2);
+                    let image = picture(&key.0, key.2);
                     if tx.send((key, image)).is_err() {
                         return;
                     }
@@ -91,6 +129,11 @@ impl Thumbnails {
                 slot.image = image.map(|(i, size)| (ctx.load_texture("thumbnail", i, TextureOptions::LINEAR), size));
             }
         }
+        // A large one takes as much memory as a hundred small ones.
+        if self.slots.keys().filter(|k| k.2 > 1024).count() > 4 {
+            let frame = self.frame;
+            self.slots.retain(|k, s| k.2 <= 1024 || s.used + 2 >= frame);
+        }
         if self.slots.len() > MAX_TEXTURES {
             // Drop what hasn't been on screen for a while, and forget its request.
             let frame = self.frame;
@@ -100,7 +143,7 @@ impl Thumbnails {
     }
 
     pub fn get(&mut self, entry: &Entry, max: u32) -> Option<(TextureHandle, [u32; 2])> {
-        if !can_thumbnail(&entry.ext) {
+        if !can_thumbnail(entry) {
             return None;
         }
         let frame = self.frame;
@@ -137,8 +180,8 @@ pub fn load_preview(entry: &Entry) -> Preview {
         }
         return Preview::Folder { folders: counts.0, files: counts.1 };
     }
-    if matches!(entry.ext.as_str(), "zip" | "jar") {
-        return list_archive(&entry.path).unwrap_or(Preview::None);
+    if archive::can_extract(&entry.name) {
+        return archive::list(&entry.path, 300).map_or(Preview::None, |(names, count)| Preview::Archive(names, count));
     }
     if matches!(
         entry.kind,
@@ -151,17 +194,6 @@ pub fn load_preview(entry: &Entry) -> Preview {
         Some(text) => Preview::Text { text, ext: entry.ext.clone() },
         None => Preview::None,
     }
-}
-
-fn list_archive(path: &Path) -> Option<Preview> {
-    let mut zip = zip::ZipArchive::new(BufReader::new(fs::File::open(path).ok()?)).ok()?;
-    let count = zip.len();
-    let entries = (0..count.min(300))
-        .filter_map(|i| {
-            zip.by_index_raw(i).ok().map(|f| (String::from_utf8_lossy(f.name_raw()).into_owned(), f.size()))
-        })
-        .collect();
-    Some(Preview::Archive(entries, count))
 }
 
 /// The start of a text file, or `None` if it's binary.
