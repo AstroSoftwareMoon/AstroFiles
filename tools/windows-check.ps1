@@ -149,7 +149,10 @@ foreach ($step in 1..25) {
     if ($step -eq 12) { Shot "drag" }
 }
 Start-Sleep 1; Shot "drag-out"
+Write-Host "trace before: $(Get-Content "$env:TEMP\astro-drag.log") at $([DateTimeOffset]::Now.ToUnixTimeMilliseconds())"
+Check "waits for the button" (-not (Test-Path $dropped))
 [Win.Keyboard]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 2
+Write-Host "trace after: $(Get-Content "$env:TEMP\astro-drag.log")"; Shot "dropped"
 $got = Get-Content $dropped -ErrorAction SilentlyContinue
 Write-Host "dropped: $got $(Get-Content "$dropped.log" -ErrorAction SilentlyContinue)"
 Check "drags a file to another program" ($got -eq (Join-Path $work "first.txt"))
@@ -200,9 +203,10 @@ foreach ($link in $start, $desktop) {
 }
 $run = Start-Process $setup -ArgumentList "--silent" -PassThru -Wait
 Check "installs over itself" ($run.ExitCode -eq 0)
-$running = Start-Process $program -ArgumentList ($ExeArgs + "`"$work`"") -PassThru
-Start-Sleep 4; $running.Refresh()
-Check "the installed program runs" (-not $running.HasExited)
+Start-Process $program -ArgumentList ($ExeArgs + "`"$work`"")
+Start-Sleep 8
+$running = Get-Process AstroFiles -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0
+Check "the installed program runs" ($running.Path -eq $program)
 Stop-Process -Name AstroFiles -ErrorAction SilentlyContinue; Start-Sleep 1
 $quiet = (Get-ItemProperty $entry).QuietUninstallString
 Write-Host "uninstall with: $quiet"

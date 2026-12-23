@@ -174,7 +174,19 @@ pub fn drag_out(window: isize, paths: &[PathBuf]) -> bool {
             SHDoDragDrop(Some(HWND(window as _)), &data, None, effects).map(drop)
         }
     };
-    run().is_ok()
+    let trace = |what: &str| {
+        use std::io::Write;
+        let file =
+            std::fs::OpenOptions::new().create(true).append(true).open(std::env::temp_dir().join("astro-drag.log"));
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+        if let Ok(mut file) = file {
+            let _ = writeln!(file, "{at} {what}");
+        }
+    };
+    trace("start");
+    let result = run();
+    trace(&format!("end {result:?}"));
+    result.is_ok()
 }
 
 /// Shows the context menu of File Explorer for `paths` at the pointer, with
