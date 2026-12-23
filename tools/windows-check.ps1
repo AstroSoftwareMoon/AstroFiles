@@ -12,6 +12,7 @@ Add-Type -Namespace Win -Name Keyboard -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string type, string title);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int how);
 '@
 New-Item -ItemType Directory -Force $Out | Out-Null
 $config = Join-Path ([IO.Path]::GetTempPath()) "astrofiles-check"
@@ -116,7 +117,7 @@ Shot "native-menu"; Press Esc; Press Esc; Start-Sleep 1
 
 # Drops a file on another program, whose window covers a part of this one.
 $dropped = Join-Path $config "dropped.txt"
-Remove-Item $dropped -ErrorAction SilentlyContinue
+Remove-Item $dropped, "$dropped.log" -ErrorAction SilentlyContinue
 $target = Join-Path $config "target.ps1"
 @'
 param($Out)
@@ -125,12 +126,18 @@ $form = New-Object System.Windows.Forms.Form
 $form.Text = "Drop here"; $form.TopMost = $true; $form.StartPosition = "Manual"; $form.AllowDrop = $true
 $form.Location = New-Object System.Drawing.Point 900, 450
 $form.Size = New-Object System.Drawing.Size 300, 250
-$form.Add_DragEnter({ $_.Effect = "Copy" })
+$form.Add_DragEnter({ "entered" | Set-Content "$Out.log"; $_.Effect = "Copy" })
 $form.Add_DragDrop({ $_.Data.GetData("FileDrop") | Set-Content $Out; $form.Close() })
 [System.Windows.Forms.Application]::Run($form)
 '@ | Set-Content $target
-$other = Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList "-STA -ExecutionPolicy Bypass -File `"$target`" `"$dropped`""
+$other = Start-Process powershell -PassThru -WindowStyle Minimized -ArgumentList "-STA -ExecutionPolicy Bypass -File `"$target`" `"$dropped`""
 Start-Sleep 5
+$form = [Win.Keyboard]::FindWindow([NullString]::Value, "Drop here")
+Write-Host "the other window is visible: $([Win.Keyboard]::IsWindowVisible($form))"
+# A window that starts minimized stays so, whatever it asks for.
+[Win.Keyboard]::ShowWindow($form, 9) | Out-Null
+[Win.Keyboard]::SetWindowPos($form, [IntPtr](-1), 900, 450, 300, 250, 0x50) | Out-Null
+$app.Refresh()
 [Win.Keyboard]::SetWindowPos($app.MainWindowHandle, [IntPtr]::Zero, 0, 0, 0, 0, 0x15) | Out-Null
 Start-Sleep 1
 # The second row of the list: "first.txt", below the folder "made".
@@ -144,7 +151,7 @@ foreach ($step in 1..25) {
 Start-Sleep 1; Shot "drag-out"
 [Win.Keyboard]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 2
 $got = Get-Content $dropped -ErrorAction SilentlyContinue
-Write-Host "dropped: $got"
+Write-Host "dropped: $got $(Get-Content "$dropped.log" -ErrorAction SilentlyContinue)"
 Check "drags a file to another program" ($got -eq (Join-Path $work "first.txt"))
 Check "the file is still there" (Test-Path (Join-Path $work "first.txt"))
 if (-not $other.HasExited) { Stop-Process -Id $other.Id }
@@ -169,10 +176,12 @@ foreach ($shot in @(
 # Installs itself, runs from there, and leaves nothing behind.
 $setup = Join-Path $config "AstroFiles-Setup.exe"
 Copy-Item $Exe $setup
-$window = Start-Process $setup -PassThru
-Start-Sleep 6; Shot "setup"
-$window.Refresh(); Check "the installer has a window" ($window.MainWindowHandle -ne 0)
-Stop-Process -Id $window.Id
+# Starts itself again if it needs Direct3D, so the first process may be gone.
+Start-Process $setup
+Start-Sleep 8; Shot "setup"
+$window = Get-Process AstroFiles-Setup -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0
+Check "the installer has a window" $window
+$window | Stop-Process; Start-Sleep 1
 $run = Start-Process $setup -ArgumentList "--silent", "--desktop" -PassThru -Wait
 Check "installs" ($run.ExitCode -eq 0)
 $program = "$env:LOCALAPPDATA\Programs\AstroFiles\AstroFiles.exe"
