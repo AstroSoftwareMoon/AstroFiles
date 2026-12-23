@@ -26,11 +26,17 @@ It also runs on Linux for development, with a simple stand-in for what only Wind
 | File | What it does |
 | --- | --- |
 | `src/model.rs` | Reads and sorts folders |
-| `src/ops.rs` | Copy, move, delete, rename, ZIP, undo |
+| `src/ops.rs` | Copy, move, delete, rename, undo |
 | `src/search.rs` | The search language |
-| `src/analyze.rs` | Disk usage and duplicates |
+| `src/analyze.rs` | Disk usage, duplicates, checksums and folder sizes |
 | `src/preview.rs` | Thumbnails and previews |
-| `src/platform.rs` | Everything that calls Windows |
+| `src/archive.rs` | ZIP, 7z and TAR files |
+| `src/compare.rs` | What differs between two folders |
+| `src/index.rs` | The names that "go to" searches |
+| `src/images.rs` | Converting pictures |
+| `src/platform.rs` | Drives, the clipboard, opening files |
+| `src/shell.rs` | Thumbnails, the menu and dragging, through Windows |
+| `src/setup.rs` | Installing and removing the program |
 | `src/ui/` | The window; `commands.rs` lists every command and shortcut |
 
 After using a new icon in `src/ui`, run `tools/glyphs.py`, which keeps the icon font small.

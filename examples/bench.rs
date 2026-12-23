@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
+use astrofiles::index::Index;
 use astrofiles::model::{Sort, SortBy, read_dir, sort_entries};
 use astrofiles::search::search_all;
 
@@ -28,4 +29,13 @@ fn main() {
     }
     let found = best_of("search below it", || search_all(&folder, "99 ext:txt"));
     println!("  {} matches", found.len());
+
+    let start = Instant::now();
+    let index = Index::start(vec![folder]);
+    while !index.is_done() {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    println!("{:<28} {:>9.1} ms", "learn the names for go to", start.elapsed().as_secs_f64() * 1000.0);
+    println!("  {} names", index.len());
+    best_of("go to", || index.find("fi99t", &[], 60));
 }

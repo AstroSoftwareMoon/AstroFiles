@@ -113,16 +113,28 @@ unsafe fn read_bitmap(bitmap: HBITMAP) -> Option<([usize; 2], Vec<u8>)> {
     if rows != height {
         return None;
     }
-    let (pixels4, _) = pixels.as_chunks_mut::<4>();
+    to_premultiplied_rgba(&mut pixels);
+    Some(([width as usize, height as usize], pixels))
+}
+
+/// Windows gives blue first. It has multiplied the colors of most pictures by
+/// their opacity, but not those of some icons.
+fn to_premultiplied_rgba(pixels: &mut [u8]) {
+    let (pixels, _) = pixels.as_chunks_mut::<4>();
     // Pictures without transparency may leave that channel empty.
-    let opaque = pixels4.iter().all(|p| p[3] == 0);
-    for p in pixels4 {
+    let opaque = pixels.iter().all(|p| p[3] == 0);
+    // A few steps too bright are only rounding.
+    let straight = !opaque && pixels.iter().any(|p| p[..3].iter().any(|&c| c > p[3].saturating_add(3)));
+    for p in pixels {
         p.swap(0, 2);
         if opaque {
             p[3] = 255;
         }
+        let alpha = p[3];
+        for c in &mut p[..3] {
+            *c = if straight { (u16::from(*c) * u16::from(alpha) / 255) as u8 } else { (*c).min(alpha) };
+        }
     }
-    Some(([width as usize, height as usize], pixels))
 }
 
 /// `paths` as one object of the shell.
@@ -302,6 +314,17 @@ mod tests {
         std::fs::write(&file, "x").unwrap();
         assert!(thumbnail(&file, 96, false).is_none());
         assert!(thumbnail(&dir.path().join("missing.exe"), 96, true).is_none());
+    }
+
+    #[test]
+    fn opacity() {
+        let convert = |mut pixels: Vec<u8>| {
+            to_premultiplied_rgba(&mut pixels);
+            pixels
+        };
+        assert_eq!(convert(vec![1, 2, 3, 0, 4, 5, 6, 0]), [3, 2, 1, 255, 6, 5, 4, 255]);
+        assert_eq!(convert(vec![10, 20, 101, 100, 9, 8, 7, 255]), [100, 20, 10, 100, 7, 8, 9, 255]);
+        assert_eq!(convert(vec![0, 100, 255, 51, 9, 8, 7, 255]), [51, 20, 0, 51, 7, 8, 9, 255]);
     }
 
     #[test]

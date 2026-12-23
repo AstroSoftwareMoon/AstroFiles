@@ -15,19 +15,24 @@
 
 </div>
 
-Ha l'aspetto e il comportamento dell'esploratore che già conosci, e aggiunge ciò che manca: due riquadri, una vera ricerca, rinomina in blocco, uso del disco, duplicati e annulla. Un solo piccolo programma, senza installazione, pubblicità, account o telemetria.
+Ha l'aspetto e il comportamento dell'esploratore che già conosci, e aggiunge ciò che manca: due riquadri, una vera ricerca, rinomina in blocco, uso del disco, duplicati e annulla. Un solo piccolo programma, senza pubblicità, account o telemetria.
 
 ## Funzioni
 
 - **Schede e due riquadri.** Le schede tornano alla riapertura. `Ctrl+D` affianca due cartelle.
 - **Veloce.** Più thread leggono e ordinano le cartelle, e gli elenchi disegnano solo ciò che si vede.
-- **Anteprima.** Immagini, testo, codice a colori e contenuto degli ZIP, senza aprirli.
+- **Anteprima rapida.** `Spazio` mostra il file in grande, con zoom, e le frecce passano al successivo.
+- **Vai ovunque.** Bastano `Ctrl+P` e una parte del nome per raggiungere un file o una cartella.
+- **Anteprima.** Immagini, testo, codice a colori e contenuto degli ZIP / 7z, senza aprirli.
 - **Ricerca potente.** `fattura ext:pdf size:>1mb modified:<30d` cerca in tutte le sottocartelle, e `content:` dentro i file.
-- **Annulla.** `Ctrl+Z` annulla copie, spostamenti, rinomine e nuovi file.
+- **Annulla.** `Ctrl+Z` annulla copie, spostamenti, rinomine, nuovi file e anche ciò che hai messo nel cestino.
+- **Confronta e sincronizza cartelle.** Mostra che cosa cambia tra due cartelle e copia ciò che scegli in ogni direzione.
+- **ZIP, 7z e altro.** Comprime in ZIP o 7z, anche con password. Estrae anche TAR, GZ, BZ2 e XZ.
 - **Rinomina in blocco.** Con modelli, trova e sostituisci, e il risultato visibile prima di accettare.
 - **Uso del disco.** Una mappa mostra che cosa riempie l'unità.
 - **Duplicati.** Trova file identici per contenuto e lascia sempre una copia.
-- **ZIP.** Comprime ed estrae, con avanzamento.
+- **Etichette colorate, dimensioni delle cartelle, checksum e conversione di immagini** con il tasto destro.
+- **Parte di Windows.** Trascina file in altri programmi, apri il menu completo di Windows con `Maiusc+F10` e ripristina dal cestino.
 - **Pensato per la tastiera.** `Ctrl+K` trova ogni comando per nome.
 - **Chiaro e scuro.** Segue Windows, o usa tema e colore propri.
 - **Dieci lingue.** Parte nella lingua del tuo Windows.
@@ -35,18 +40,19 @@ Ha l'aspetto e il comportamento dell'esploratore che già conosci, e aggiunge ci
 | | |
 | --- | --- |
 | ![](split.webp) | ![](disk-usage.webp) |
+| ![](quick-look.webp) | ![](compare.webp) |
 | ![](batch-rename.webp) | ![](list.webp) |
 
 ## Scaricare
 
-Prendi `AstroFiles.exe` dalla [pagina delle versioni](https://github.com/AstroSoftwareMoon/AstroFiles/releases) e aprilo. Non c'è nulla da installare. Serve Windows 10 o 11 a 64 bit.
+Prendi `AstroFiles-Setup.exe` dalla [pagina delle versioni](https://github.com/AstroSoftwareMoon/AstroFiles/releases) e aprilo: si installa con un clic, senza diritti di amministratore. Se non vuoi installare nulla, `AstroFiles.exe` funziona così com'è. Serve Windows 10 o 11 a 64 bit.
 
 > [!NOTE]
 > Il programma non è firmato con un certificato a pagamento, quindi la prima volta Windows può mostrare un avviso SmartScreen.
 
 ## Compilare
 
-Con [Rust](https://rustup.rs) 1.92 o successivo:
+Con [Rust](https://rustup.rs) 1.93 o successivo:
 
 ```sh
 git clone https://github.com/AstroSoftwareMoon/AstroFiles

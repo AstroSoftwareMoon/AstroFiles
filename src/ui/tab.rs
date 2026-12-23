@@ -166,6 +166,10 @@ impl Tab {
     }
 
     pub fn title(&self) -> String {
+        let name = |path: &Path| path.file_name().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
+        if self.page == Page::Compare {
+            return format!("{} – {}", name(&self.path), name(&self.other));
+        }
         match self.page {
             Page::Home => return crate::i18n::t("ui.home").to_string(),
             Page::RecycleBin => return crate::i18n::t("ui.recycle_bin").to_string(),
