@@ -240,6 +240,14 @@ impl Tab {
         let last = self.len() - 1;
         let row = match self.cursor.as_ref().and_then(|c| self.row_of(c)) {
             Some(row) => row.saturating_add_signed(delta).min(last),
+            // Home and End go all the way, even when nothing is selected yet.
+            None if delta.unsigned_abs() > last => {
+                if delta < 0 {
+                    0
+                } else {
+                    last
+                }
+            }
             None if delta < 0 => last,
             None => 0,
         };
@@ -308,6 +316,12 @@ mod tests {
     #[test]
     fn keyboard_selection() {
         let (_dir, mut tab) = tab(&["a", "b", "c", "d"]);
+        tab.step(100, false);
+        assert_eq!(names(&tab), ["d"]);
+        tab.cursor = None;
+        tab.step(-100, false);
+        assert_eq!(names(&tab), ["a"]);
+        tab.cursor = None;
         tab.step(1, false);
         assert_eq!(names(&tab), ["a"]);
         tab.step(1, false);

@@ -35,8 +35,8 @@ function Start-App($settings, $folder) {
     Start-Sleep 1
     $app
 }
-# Presses keys as a keyboard does, with scan codes, which SendKeys leaves out
-# and the program needs. Such as `Press Ctrl Shift N`.
+# Presses keys as a keyboard does, such as `Press Ctrl Shift N`. The program
+# doesn't notice the shortcuts with Ctrl that SendKeys makes.
 function Press {
     $codes = foreach ($key in $args) {
         switch ($key) {
@@ -63,6 +63,11 @@ function Write-Keys($text) {
     }
     Start-Sleep -Milliseconds 500
 }
+function Brightness {
+    $image = New-Object System.Drawing.Bitmap 1, 1
+    [System.Drawing.Graphics]::FromImage($image).CopyFromScreen(700, 600, 0, 0, $image.Size)
+    $image.GetPixel(0, 0).GetBrightness()
+}
 function Check($what, $good) {
     if ($good) { Write-Host "ok    $what" } else { Write-Host "FAIL  $what"; $script:failed++ }
 }
@@ -83,7 +88,13 @@ Check "the clipboard holds a file" ([System.Windows.Forms.Clipboard]::ContainsFi
 Press Ctrl Z
 Check "undo" (-not (Test-Path (Join-Path $work "first (2).txt")))
 Start-Sleep 1
-Write-Keys "second"; Press Delete; Shot "delete"; Press Enter; Start-Sleep 1
+Write-Keys "second"; $before = Brightness; Press Delete
+$clock = [Diagnostics.Stopwatch]::StartNew()
+while ((Brightness) -ge $before -and $clock.ElapsedMilliseconds -lt 5000) { Start-Sleep -Milliseconds 20 }
+Write-Host "the question was there $($clock.ElapsedMilliseconds) ms after the wait of 700 ms"
+Shot "delete"
+Check "asks before deleting" ((Brightness) -lt $before -and (Test-Path (Join-Path $work "second.txt")))
+Press Enter; Start-Sleep 1
 Check "recycle bin: gone from the folder" (-not (Test-Path (Join-Path $work "second.txt")))
 $bin = (New-Object -ComObject Shell.Application).NameSpace(10).Items() | ForEach-Object Name
 Check "recycle bin: is in the bin" ($bin -match "^second")

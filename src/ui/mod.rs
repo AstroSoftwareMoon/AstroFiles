@@ -1012,7 +1012,12 @@ impl eframe::App for App {
         self.overlays(&ctx, now);
         chrome::resize_edges(&ctx);
 
-        for action in std::mem::take(&mut self.actions) {
+        let actions = std::mem::take(&mut self.actions);
+        if !actions.is_empty() {
+            // This frame is already drawn, so what they change needs another.
+            ctx.request_repaint();
+        }
+        for action in actions {
             self.act(action);
         }
         self.update_watches();

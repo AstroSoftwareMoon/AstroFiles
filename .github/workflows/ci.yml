@@ -32,16 +32,6 @@ jobs:
           pip install --quiet pillow
           python tools/demo.py C:\Users\Alex
           tools/windows-check.ps1 -Exe target/release/AstroFiles.exe -Demo C:\Users\Alex -Out shots
-      - name: Print small screenshots (temporary)
-        if: always()
-        shell: python
-        run: |
-          import base64, glob, io, os
-          from PIL import Image
-          for f in sorted(glob.glob("shots/*.png")):
-              b = io.BytesIO(); Image.open(f).convert("RGB").save(b, "JPEG", quality=60)
-              t = base64.b64encode(b.getvalue()).decode()
-              for k in range(0, len(t), 4000): print("SHOT", os.path.basename(f), t[k:k + 4000])
       - uses: actions/upload-artifact@v7
         if: always()
         with:
