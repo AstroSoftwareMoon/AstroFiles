@@ -1,0 +1,77 @@
+//! Made by `tools/glyphs.py`. The icons are from Phosphor Icons (MIT).
+
+pub const APP_WINDOW: &str = "\u{F0000}";
+pub const ARROWS_DOWN_UP: &str = "\u{F0001}";
+pub const ARROWS_LEFT_RIGHT: &str = "\u{F0002}";
+pub const ARROW_BEND_UP_RIGHT: &str = "\u{F0003}";
+pub const ARROW_CLOCKWISE: &str = "\u{F0004}";
+pub const ARROW_COUNTER_CLOCKWISE: &str = "\u{F0005}";
+pub const ARROW_FAT_LINES_RIGHT: &str = "\u{F0006}";
+pub const ARROW_LEFT: &str = "\u{F0007}";
+pub const ARROW_RIGHT: &str = "\u{F0008}";
+pub const ARROW_SQUARE_OUT: &str = "\u{F0009}";
+pub const ARROW_SQUARE_RIGHT: &str = "\u{F000A}";
+pub const ARROW_UP: &str = "\u{F000B}";
+pub const BROWSER: &str = "\u{F000C}";
+pub const CARET_DOWN: &str = "\u{F000D}";
+pub const CARET_LEFT: &str = "\u{F000E}";
+pub const CARET_RIGHT: &str = "\u{F000F}";
+pub const CARET_UP: &str = "\u{F0010}";
+pub const CHART_PIE_SLICE: &str = "\u{F0011}";
+pub const CHECK: &str = "\u{F0012}";
+pub const CHECK_CIRCLE: &str = "\u{F0013}";
+pub const CHECK_SQUARE: &str = "\u{F0014}";
+pub const CLIPBOARD_TEXT: &str = "\u{F0015}";
+pub const CLOCK_COUNTER_CLOCKWISE: &str = "\u{F0016}";
+pub const COMMAND: &str = "\u{F0017}";
+pub const COPY: &str = "\u{F0018}";
+pub const COPY_SIMPLE: &str = "\u{F0019}";
+pub const CURSOR_TEXT: &str = "\u{F001A}";
+pub const DISC: &str = "\u{F001B}";
+pub const DOTS_THREE: &str = "\u{F001C}";
+pub const EYE: &str = "\u{F001D}";
+pub const FILE_PLUS: &str = "\u{F001E}";
+pub const FILE_ZIP: &str = "\u{F001F}";
+pub const FOLDER_OPEN: &str = "\u{F0020}";
+pub const FOLDER_PLUS: &str = "\u{F0021}";
+pub const GEAR_SIX: &str = "\u{F0022}";
+pub const GLOBE_HEMISPHERE_WEST: &str = "\u{F0023}";
+pub const GRID_FOUR: &str = "\u{F0024}";
+pub const HARD_DRIVE: &str = "\u{F0025}";
+pub const HOURGLASS_MEDIUM: &str = "\u{F0026}";
+pub const HOUSE_SIMPLE: &str = "\u{F0027}";
+pub const INFO: &str = "\u{F0028}";
+pub const KEYBOARD: &str = "\u{F0029}";
+pub const LINK_SIMPLE: &str = "\u{F002A}";
+pub const LIST_BULLETS: &str = "\u{F002B}";
+pub const LOCK_SIMPLE: &str = "\u{F002C}";
+pub const MAGNIFYING_GLASS: &str = "\u{F002D}";
+pub const MINUS: &str = "\u{F002E}";
+pub const MOON_STARS: &str = "\u{F002F}";
+pub const PACKAGE: &str = "\u{F0030}";
+pub const PENCIL_SIMPLE: &str = "\u{F0031}";
+pub const PLANET: &str = "\u{F0032}";
+pub const PLUS: &str = "\u{F0033}";
+pub const PLUS_CIRCLE: &str = "\u{F0034}";
+pub const SCISSORS: &str = "\u{F0035}";
+pub const SELECTION_ALL: &str = "\u{F0036}";
+pub const SELECTION_INVERSE: &str = "\u{F0037}";
+pub const SHIELD_CHECK: &str = "\u{F0038}";
+pub const SIDEBAR_SIMPLE: &str = "\u{F0039}";
+pub const SKIP_FORWARD: &str = "\u{F003A}";
+pub const SQUARE: &str = "\u{F003B}";
+pub const SQUARE_SPLIT_HORIZONTAL: &str = "\u{F003C}";
+pub const STAR: &str = "\u{F003D}";
+pub const SWAP: &str = "\u{F003E}";
+pub const TERMINAL_WINDOW: &str = "\u{F003F}";
+pub const TRASH: &str = "\u{F0040}";
+pub const TRASH_SIMPLE: &str = "\u{F0041}";
+pub const USB: &str = "\u{F0042}";
+pub const WARNING_CIRCLE: &str = "\u{F0043}";
+pub const X: &str = "\u{F0044}";
+
+/// In the font with filled icons.
+pub mod fill {
+    pub const WARNING_CIRCLE: &str = "\u{F0000}";
+    pub const CHECK_CIRCLE: &str = "\u{F0001}";
+}

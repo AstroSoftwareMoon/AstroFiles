@@ -1,0 +1,33 @@
+name: Release
+
+# Pushing a tag such as v0.1.0 builds the program and publishes it.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable --no-self-update
+      - run: cargo test --locked
+      - run: cargo build --locked --release
+      - name: Pack
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory AstroFiles | Out-Null
+          Copy-Item target/release/AstroFiles.exe, LICENSE, THIRD-PARTY.md, README.md AstroFiles
+          Compress-Archive AstroFiles AstroFiles-windows-x64.zip
+          Copy-Item target/release/AstroFiles.exe AstroFiles.exe
+          Get-FileHash AstroFiles.exe, AstroFiles-windows-x64.zip -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Set-Content SHA256SUMS.txt
+      - name: Publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME AstroFiles.exe AstroFiles-windows-x64.zip SHA256SUMS.txt --generate-notes

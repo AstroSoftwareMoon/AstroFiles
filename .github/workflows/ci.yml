@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable --no-self-update
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked --release
+      - name: Use the program on a real desktop
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1440 -Height 900 -Force -ErrorAction Continue
+          pip install --quiet pillow
+          python tools/demo.py C:\Users\Alex
+          tools/windows-check.ps1 -Exe target/release/AstroFiles.exe -Demo C:\Users\Alex -Out shots
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots
+          path: shots
+      - uses: actions/upload-artifact@v7
+        with:
+          name: AstroFiles-windows-x64
+          path: target/release/AstroFiles.exe
+
+  linux:
+    # Only for development: Windows is the supported system.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable --no-self-update
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
