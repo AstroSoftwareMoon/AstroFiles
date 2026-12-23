@@ -149,10 +149,9 @@ foreach ($step in 1..25) {
     if ($step -eq 12) { Shot "drag" }
 }
 Start-Sleep 1; Shot "drag-out"
-Write-Host "trace before: $(Get-Content "$env:TEMP\astro-drag.log") at $([DateTimeOffset]::Now.ToUnixTimeMilliseconds())"
 Check "waits for the button" (-not (Test-Path $dropped))
 [Win.Keyboard]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 2
-Write-Host "trace after: $(Get-Content "$env:TEMP\astro-drag.log")"; Shot "dropped"
+Shot "dropped"
 $got = Get-Content $dropped -ErrorAction SilentlyContinue
 Write-Host "dropped: $got $(Get-Content "$dropped.log" -ErrorAction SilentlyContinue)"
 Check "drags a file to another program" ($got -eq (Join-Path $work "first.txt"))

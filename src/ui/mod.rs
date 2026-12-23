@@ -117,6 +117,8 @@ pub struct App {
     index_at: f64,
     quick: Option<quick::Quick>,
     window: isize,
+    /// What is about to be dragged out of the window.
+    leaving: Option<Vec<PathBuf>>,
     /// When files were last dragged out of the window.
     dragged_at: Option<Instant>,
     release_pointer: bool,
@@ -180,6 +182,7 @@ impl App {
             index_at: f64::NEG_INFINITY,
             quick: None,
             window: 0,
+            leaving: None,
             dragged_at: None,
             release_pointer: false,
             jobs: Vec::new(),
@@ -1326,18 +1329,21 @@ impl App {
     /// Hands dragged files to Windows once the pointer is over something else, so
     /// that they can be dropped on other programs.
     fn drag_out(&mut self, ctx: &Context) {
-        if !cfg!(windows) || !DragAndDrop::has_payload_of_type::<Dragged>(ctx) {
-            return;
-        }
-        if !platform::pointer_is_elsewhere(self.window) || !ctx.input(|i| i.pointer.primary_down()) {
-            return;
-        }
-        if let Some(dragged) = DragAndDrop::take_payload::<Dragged>(ctx) {
-            ctx.stop_dragging();
-            platform::drag_out(self.window, &dragged.0);
+        if let Some(paths) = self.leaving.take() {
+            platform::drag_out(self.window, &paths);
             // This took as long as the person did.
             self.dragged_at = Some(Instant::now());
             self.release_pointer = true;
+            ctx.request_repaint();
+        } else if cfg!(windows)
+            && DragAndDrop::has_payload_of_type::<Dragged>(ctx)
+            && ctx.input(|i| i.pointer.primary_down())
+            && platform::pointer_is_elsewhere(self.window)
+            && let Some(dragged) = DragAndDrop::take_payload::<Dragged>(ctx)
+        {
+            ctx.stop_dragging();
+            // The window stands still meanwhile, so draw it first without the label.
+            self.leaving = Some(dragged.0.clone());
             ctx.request_repaint();
         }
     }
