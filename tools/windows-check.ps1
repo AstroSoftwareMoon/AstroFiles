@@ -3,6 +3,11 @@
 param([string]$Exe, [string]$Demo, [string]$Out, [string[]]$ExeArgs = @())
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+Add-Type -Namespace Win -Name Keyboard -MemberDefinition @'
+[DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+[DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint type);
+[DllImport("user32.dll")] public static extern short VkKeyScan(char c);
+'@
 New-Item -ItemType Directory -Force $Out | Out-Null
 $config = Join-Path ([IO.Path]::GetTempPath()) "astrofiles-check"
 New-Item -ItemType Directory -Force $config | Out-Null
@@ -30,7 +35,32 @@ function Start-App($settings, $folder) {
     Start-Sleep 1
     $app
 }
-function Keys($keys) { [System.Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep -Milliseconds 1200 }
+# Presses keys as a keyboard does, with scan codes, which SendKeys leaves out
+# and the program needs. Such as `Press Ctrl Shift N`.
+function Press {
+    $codes = foreach ($key in $args) {
+        switch ($key) {
+            "Ctrl" { 0x11 } "Shift" { 0x10 } "Enter" { 0x0D } "Delete" { 0x2E } "Home" { 0x24 }
+            default { [Win.Keyboard]::VkKeyScan([char]"$key".ToLower()) -band 0xFF }
+        }
+    }
+    foreach ($up in 0, 2) {
+        foreach ($code in $(if ($up) { @($codes)[-1..-@($codes).Count] } else { $codes })) {
+            $extended = if ($code -in 0x2E, 0x24) { 1 } else { 0 }
+            [Win.Keyboard]::keybd_event($code, [Win.Keyboard]::MapVirtualKey($code, 0), $up + $extended, [UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 30
+        }
+    }
+    Start-Sleep -Milliseconds 700
+}
+function Type($text) {
+    foreach ($c in $text.ToCharArray()) {
+        $code = [Win.Keyboard]::VkKeyScan($c) -band 0xFF
+        foreach ($up in 0, 2) { [Win.Keyboard]::keybd_event($code, [Win.Keyboard]::MapVirtualKey($code, 0), $up, [UIntPtr]::Zero) }
+        Start-Sleep -Milliseconds 30
+    }
+    Start-Sleep -Milliseconds 500
+}
 function Check($what, $good) {
     if ($good) { Write-Host "ok    $what" } else { Write-Host "FAIL  $what"; $script:failed++ }
 }
@@ -42,21 +72,22 @@ New-Item -ItemType Directory $work | Out-Null
 "bye" | Set-Content (Join-Path $work "second.txt")
 
 $app = Start-App '{"language":"en","theme":"Dark","window":[1280,800]}' $work
-Keys "^+n"; Keys "made"; Keys "{ENTER}"
+Write-Host "started as: $((Get-CimInstance Win32_Process -Filter "ProcessId=$($app.Id)").CommandLine)"
+Press Ctrl Shift N; Type "made"; Press Enter
 Check "new folder" (Test-Path (Join-Path $work "made"))
-Keys "first"; Keys "^c"; Keys "^v"
+Start-Sleep 1; Type "first"; Press Ctrl C; Press Ctrl V
 Check "copy and paste" (Test-Path (Join-Path $work "first (2).txt"))
 Check "the clipboard holds a file" ([System.Windows.Forms.Clipboard]::ContainsFileDropList())
-Keys "^z"
+Press Ctrl Z
 Check "undo" (-not (Test-Path (Join-Path $work "first (2).txt")))
 Start-Sleep 1
-Keys "second"; Keys "{DELETE}"; Shot "delete"; Keys "{ENTER}"; Start-Sleep 1
+Type "second"; Press Delete; Shot "delete"; Press Enter; Start-Sleep 1
 Check "recycle bin: gone from the folder" (-not (Test-Path (Join-Path $work "second.txt")))
 $bin = (New-Object -ComObject Shell.Application).NameSpace(10).Items() | ForEach-Object Name
 Check "recycle bin: is in the bin" ($bin -match "^second")
 Check "still running" (-not $app.HasExited)
 Write-Host ("memory: {0:n0} MB" -f ((Get-Process -Id $app.Id).PrivateMemorySize64 / 1MB))
-Keys "^w"; Start-Sleep 1
+Press Ctrl W; Start-Sleep 1
 Check "closes" ((Get-Process -Id $app.Id -ErrorAction SilentlyContinue) -eq $null)
 
 foreach ($shot in @(
@@ -67,7 +98,7 @@ foreach ($shot in @(
     $name, $language, $theme, $view, $folder = $shot
     $settings = "{`"language`":`"$language`",`"theme`":`"$theme`",`"view`":`"$view`",`"window`":[1280,800]}"
     $app = Start-App $settings (Join-Path $Demo $folder)
-    Keys "{HOME}"; Start-Sleep 2; Shot $name
+    Press Home; Start-Sleep 2; Shot $name
     Stop-Process -Id $app.Id
     Start-Sleep 1
 }
