@@ -264,49 +264,38 @@ impl App {
         };
         let valid = !(0..names.len()).any(bad);
         ui.add_space(6.0);
-        Frame::new().fill(p.raised).stroke(Stroke::new(1.0, p.border)).corner_radius(4).inner_margin(6).show(
-            ui,
-            |ui| {
-                ScrollArea::vertical().max_height(200.0).auto_shrink([false, true]).show_rows(
-                    ui,
-                    20.0,
-                    names.len(),
-                    |ui, rows| {
-                        for k in rows {
-                            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
-                            let half = rect.width() / 2.0;
-                            let old = paths[k].file_name().unwrap_or_default().to_string_lossy();
-                            paint_text(
-                                ui,
-                                rect.left_center(),
-                                Align2::LEFT_CENTER,
-                                &old,
-                                font(12.0),
-                                p.weak,
-                                half - 20.0,
-                            );
-                            ui.painter().text(
-                                rect.center() - vec2(8.0, 0.0),
-                                Align2::CENTER_CENTER,
-                                i::ARROW_RIGHT,
-                                font(12.0),
-                                p.weak,
-                            );
-                            let color = if bad(k) { p.danger } else { p.text };
-                            paint_text(
-                                ui,
-                                rect.center() + vec2(8.0, 0.0),
-                                Align2::LEFT_CENTER,
-                                &names[k],
-                                font(12.0),
-                                color,
-                                half - 12.0,
-                            );
-                        }
-                    },
-                );
-            },
-        );
+        Frame::new().fill(p.raised).stroke(p.line(p.border)).corner_radius(4).inner_margin(6).show(ui, |ui| {
+            ScrollArea::vertical().max_height(200.0).auto_shrink([false, true]).show_rows(
+                ui,
+                20.0,
+                names.len(),
+                |ui, rows| {
+                    for k in rows {
+                        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
+                        let half = rect.width() / 2.0;
+                        let old = paths[k].file_name().unwrap_or_default().to_string_lossy();
+                        paint_text(ui, rect.left_center(), Align2::LEFT_CENTER, &old, font(12.0), p.weak, half - 20.0);
+                        ui.painter().text(
+                            rect.center() - vec2(8.0, 0.0),
+                            Align2::CENTER_CENTER,
+                            i::ARROW_RIGHT,
+                            font(12.0),
+                            p.weak,
+                        );
+                        let color = if bad(k) { p.danger } else { p.text };
+                        paint_text(
+                            ui,
+                            rect.center() + vec2(8.0, 0.0),
+                            Align2::LEFT_CENTER,
+                            &names[k],
+                            font(12.0),
+                            color,
+                            half - 12.0,
+                        );
+                    }
+                },
+            );
+        });
         match buttons(ui, &p, t("menu.rename"), p.accent, valid) {
             Some(true) => {
                 let pairs = paths.iter().zip(&names).map(|(p, n)| (p.clone(), p.with_file_name(n))).collect();

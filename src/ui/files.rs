@@ -220,7 +220,7 @@ impl App {
                 self.actions.push(Action::SortBy(by));
             }
         }
-        ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, p.border));
+        ui.painter().hline(rect.x_range(), rect.bottom(), p.line(p.border));
     }
 
     fn list(&mut self, ui: &mut Ui, index: usize, area: Rect) {
@@ -389,7 +389,7 @@ impl App {
             ui.painter().rect_filled(rect, 4, p.hover);
         }
         if tab.cursor.as_ref() == Some(&entry.path) && !selected {
-            ui.painter().rect_stroke(rect, 4, Stroke::new(1.0, p.border), StrokeKind::Inside);
+            ui.painter().rect_stroke(rect, 4, p.line(p.border), StrokeKind::Inside);
         }
         response.widget_info(|| WidgetInfo::selected(Role::ListItem, true, selected, &entry.name));
         Some((entry, response, selected))
@@ -444,13 +444,7 @@ impl App {
         if rect.size().max_elem() < 4.0 {
             return;
         }
-        ui.painter().rect(
-            rect,
-            2,
-            self.p.accent.gamma_multiply(0.15),
-            Stroke::new(1.0, self.p.accent),
-            StrokeKind::Inside,
-        );
+        ui.painter().rect(rect, 2, self.p.accent.gamma_multiply(0.15), self.p.line(self.p.accent), StrokeKind::Inside);
         let selected = hits(rect).into_iter().filter_map(|r| Some(tab.get(r)?.path.clone())).collect();
         tab.selected = selected;
     }

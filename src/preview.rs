@@ -169,7 +169,7 @@ pub fn read_text(path: &Path) -> Option<String> {
     let mut data = Vec::new();
     fs::File::open(path).ok()?.take(TEXT_BYTES).read_to_end(&mut data).ok()?;
     let utf16 = |data: &[u8], read: fn([u8; 2]) -> u16| {
-        let units: Vec<u16> = data[2..].chunks_exact(2).map(|c| read([c[0], c[1]])).collect();
+        let units: Vec<u16> = data[2..].as_chunks().0.iter().map(|c| read(*c)).collect();
         String::from_utf16_lossy(&units)
     };
     let text = match data.as_slice() {

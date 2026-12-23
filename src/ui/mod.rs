@@ -123,7 +123,7 @@ impl App {
             .ok()
         };
         let mut app = App {
-            p: Palette::new(true, settings.accent),
+            p: Palette::new(true, settings.accent, 1.0),
             icons: Icons::new(ctx),
             thumbs: Thumbnails::new(ctx),
             tabs: Vec::new(),
@@ -1033,8 +1033,8 @@ impl App {
             Theme::Light => ThemePreference::Light,
             Theme::Dark => ThemePreference::Dark,
         });
-        let palette = Palette::new(ctx.theme() == egui::Theme::Dark, self.settings.accent);
-        if (palette.dark, palette.accent) != (self.p.dark, self.p.accent) || !self.rounded {
+        let palette = Palette::new(ctx.theme() == egui::Theme::Dark, self.settings.accent, ctx.pixels_per_point());
+        if palette != self.p || !self.rounded {
             self.p = palette;
             palette.apply(ctx);
             self.preview_job = None;

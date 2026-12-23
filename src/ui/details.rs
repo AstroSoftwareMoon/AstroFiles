@@ -72,17 +72,11 @@ impl App {
                     job
                 }
             };
-            Frame::new().fill(p.raised).stroke(Stroke::new(1.0, p.border)).corner_radius(4).inner_margin(8).show(
-                ui,
-                |ui| {
-                    ScrollArea::both().id_salt(&entry.path).max_height(330.0).auto_shrink([false, true]).show(
-                        ui,
-                        |ui| {
-                            ui.add(Label::new(job).wrap_mode(TextWrapMode::Extend).selectable(true));
-                        },
-                    );
-                },
-            );
+            Frame::new().fill(p.raised).stroke(p.line(p.border)).corner_radius(4).inner_margin(8).show(ui, |ui| {
+                ScrollArea::both().id_salt(&entry.path).max_height(330.0).auto_shrink([false, true]).show(ui, |ui| {
+                    ui.add(Label::new(job).wrap_mode(TextWrapMode::Extend).selectable(true));
+                });
+            });
         } else {
             let (rect, _) = ui.allocate_exact_size(vec2(width, 130.0), Sense::hover());
             self.icons.paint(
@@ -302,7 +296,7 @@ mod tests {
 
     #[test]
     fn highlighting_keeps_the_text() {
-        let p = Palette::new(true, 0);
+        let p = Palette::new(true, 0, 1.0);
         for source in ["let a = 'x'; // ñ\n\"open", "/* never closed", "don't «é» 0x1f", "", "a\\\"b\" 'c\\'d' <!-- x"]
         {
             for ext in ["rs", "py", "txt", "html"] {
