@@ -122,6 +122,8 @@ pub struct App {
     /// When files were last dragged out of the window.
     dragged_at: Option<Instant>,
     release_pointer: bool,
+    /// Input that waits for the next frame.
+    later: Vec<Event>,
     jobs: Vec<Job>,
     undo: Vec<Undo>,
     toasts: Vec<Toast>,
@@ -185,6 +187,7 @@ impl App {
             leaving: None,
             dragged_at: None,
             release_pointer: false,
+            later: Vec::new(),
             jobs: Vec::new(),
             undo: Vec::new(),
             toasts: Vec::new(),
@@ -1237,6 +1240,24 @@ impl App {
     }
 }
 
+/// Takes away what follows once the pointer moves on after a button.
+///
+/// A press counts for what is under the pointer at the end of a frame. After a
+/// slow one, that could be the file next to the one that was pressed.
+fn split_after_button(events: &mut Vec<Event>) -> Vec<Event> {
+    let mut button = None;
+    let next = events.iter().position(|event| match event {
+        Event::PointerButton { pos, .. } => {
+            let elsewhere = button.is_some_and(|b| b != *pos);
+            button = Some(*pos);
+            elsewhere
+        }
+        Event::PointerMoved(pos) => button.is_some_and(|b| b != *pos),
+        _ => false,
+    });
+    next.map_or_else(Vec::new, |n| events.split_off(n))
+}
+
 impl eframe::App for App {
     /// Shows between the panels, where egui leaves a little more room than the
     /// line that separates them if the screen scale isn't a whole number.
@@ -1247,12 +1268,17 @@ impl eframe::App for App {
     /// The clipboard keys arrive as plain keys, since files on the clipboard
     /// would otherwise go unnoticed. Text fields still need their events.
     fn raw_input_hook(&mut self, ctx: &Context, input: &mut RawInput) {
+        input.events.splice(0..0, std::mem::take(&mut self.later));
         if std::mem::take(&mut self.release_pointer) {
             // The other program got the release of the button, not this one.
             let pos = ctx.pointer_latest_pos().unwrap_or_default();
             let modifiers = ctx.input(|i| i.modifiers);
             let button = PointerButton::Primary;
             input.events.insert(0, Event::PointerButton { pos, button, pressed: false, modifiers });
+        }
+        self.later = split_after_button(&mut input.events);
+        if !self.later.is_empty() {
+            ctx.request_repaint();
         }
         if !ctx.text_edit_focused() {
             return;
@@ -1434,4 +1460,32 @@ fn count_names<'a>(names: impl Iterator<Item = &'a String>) -> HashMap<String, u
         *counts.entry(name.to_lowercase()).or_default() += 1;
     }
     counts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_press_stays_where_it_was() {
+        let moved = |x: f32| Event::PointerMoved(pos2(x, 0.0));
+        let button = |x: f32, pressed: bool| Event::PointerButton {
+            pos: pos2(x, 0.0),
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let split = |mut events: Vec<Event>| {
+            let mut frames = Vec::new();
+            while !events.is_empty() {
+                let later = split_after_button(&mut events);
+                frames.push(std::mem::replace(&mut events, later).len());
+            }
+            frames
+        };
+        assert_eq!(split(vec![moved(1.0), moved(2.0), button(2.0, true)]), [3]);
+        assert_eq!(split(vec![button(2.0, true), button(2.0, false)]), [2]);
+        assert_eq!(split(vec![moved(2.0), button(2.0, true), moved(3.0), moved(9.0), button(9.0, false)]), [2, 3]);
+        assert_eq!(split(vec![button(2.0, true), button(5.0, false), moved(6.0)]), [1, 1, 1]);
+    }
 }

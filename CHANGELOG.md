@@ -13,6 +13,7 @@ AstroFiles can now be installed, and does a lot more.
 - **Color tags**, folder sizes, checksums and image conversion
 - **Windows:** drag files to other programs, the complete Windows menu (Shift+F10), and thumbnails of videos, PDFs and documents
 - Frequent folders on the home page, and regular expressions in batch rename
+- **Fixed:** on a computer that stalls for a moment, a click or a drag could take the file next to the one under the pointer
 
 **How to use it:** download `AstroFiles-Setup.exe` and open it. To run it without installing, use `AstroFiles.exe`. The program isn't signed, so Windows may show a SmartScreen warning the first time.
 
